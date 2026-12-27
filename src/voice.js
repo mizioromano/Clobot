@@ -180,16 +180,34 @@ export class Voice{
 
 // ---------- ascolto ----------
 const SR=globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition;
+const DENIED='Il permesso del microfono è negato. Esci e consentilo nelle impostazioni del sito, accanto all\'indirizzo.';
+const micError=e=>e.name==='NotAllowedError'?DENIED:e.name==='NotFoundError'?'Non trovo nessun microfono.':'Il microfono non si apre: '+e.message;
+// Il permesso va chiesto prima della realtà aumentata, dove la richiesta può non vedersi. true se è stato appena chiesto
+export async function askMic(){
+  try{
+    if((await navigator.permissions.query({name:'microphone'})).state!=='prompt')return false;
+    (await navigator.mediaDevices.getUserMedia({audio:true})).getTracks().forEach(t=>t.stop());return true;
+  }catch{return false}
+}
 export class Ears{
-  constructor(cfg){this.cfg=cfg;this.on=false;this.paused=false;this.native=!!SR;this.onText=this.onPartial=this.onError=()=>{};}
+  constructor(cfg){this.cfg=cfg;this.on=false;this.paused=false;this.native=!!SR;this.reason='';this.onText=this.onPartial=this.onError=this.onChange=()=>{};}
   get mode(){return this.native?'browser':this.cfg.elevenKey?'eleven':'none'}
   async start(){
-    if(this.on)return true;
-    if(this.mode==='none'){this.onError('Questo browser non ha il riconoscimento vocale. Aggiorna il visore, oppure inserisci la chiave ElevenLabs, che trascrive la voce.');return false}
+    if(this.on)return true;this.reason='';this.fails=0;
+    // un tentativo chiesto dalla persona riparte dal riconoscimento del browser, se non c'è altro
+    if(!this.native&&!this.cfg.elevenKey)this.native=!!SR;
+    if(this.mode==='none'){this.fail('Questo browser non ha il riconoscimento vocale. Aggiorna il visore, oppure inserisci la chiave ElevenLabs, che trascrive la voce.');return false}
     this.on=true;this.paused=false;
-    if(this.native)this.listen();else{try{await this.openMic()}catch(e){this.on=false;this.onError('Microfono non disponibile: '+e.message);return false}}
+    if(this.native){this.listen();return true}
+    return this.useMic();
+  }
+  async useMic(){
+    try{await this.openMic()}catch(e){if(this.on)this.fail(micError(e));return false}
+    if(!this.on){this.stop();return false}   // spento mentre il visore chiedeva il permesso
     return true;
   }
+  // Smette di ascoltare e ricorda il perché, così si può mostrare finché non si riprova
+  fail(why){this.on=false;this.reason=why;this.onError(why);this.onChange()}
   stop(){this.on=false;this.rec?.abort();this.rec=null;this.mic?.getTracks().forEach(t=>t.stop());this.mic=null;this.mc?.close();this.mc=null;}
   pause(){this.paused=true;this.rec?.abort();this.cap=null;}
   resume(){if(!this.paused)return;this.paused=false;if(this.on&&this.native)this.listen();}
@@ -198,10 +216,11 @@ export class Ears{
     r.onresult=e=>{let p='';final='';for(const x of e.results){if(x.isFinal)final+=x[0].transcript;else p+=x[0].transcript}if(p)this.onPartial(p)};
     r.onerror=e=>{
       if(['no-speech','aborted'].includes(e.error))return;
-      if(e.error==='not-allowed'){this.on=false;this.onError('Permesso del microfono negato. Consentilo nelle impostazioni del sito.');return}
-      this.fails=(this.fails||0)+1;
-      if(this.fails>2||/service|language/.test(e.error)){this.native=false;this.on=false;
-        if(this.cfg.elevenKey)setTimeout(()=>this.start(),50);else this.onError(`Il riconoscimento vocale del browser non funziona (${e.error}). Con la chiave ElevenLabs posso usare il loro.`);}
+      if(e.error==='not-allowed'){this.fail(DENIED);return}
+      const now=performance.now();this.fails=now-(this.failAt||-1e9)>60000?1:(this.fails||0)+1;this.failAt=now;
+      if(this.fails>2||/service|language/.test(e.error)){this.native=false;
+        if(this.cfg.elevenKey)this.useMic();   // resta accesa: cambia solo chi trascrive
+        else this.fail(`Il riconoscimento vocale del browser non funziona: ${{network:'il servizio non risponde','audio-capture':'non trova il microfono','language-not-supported':'manca la lingua scelta'}[e.error]||e.error}. Con la chiave ElevenLabs posso usare il loro.`);}
     };
     r.onend=()=>{if(this.rec===r)this.rec=null;const s=final.trim();if(s&&!this.paused){this.fails=0;this.onText(s)}
       if(this.on&&this.native&&!this.paused)setTimeout(()=>this.listen(),performance.now()-t0<400?800:80)};
@@ -209,7 +228,7 @@ export class Ears{
   }
   async openMic(){
     this.mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-    const c=this.mc=new AudioContext({sampleRate:16000});
+    const c=this.mc=new AudioContext({sampleRate:16000});c.resume().catch(()=>{});
     const src='registerProcessor("cap",class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1600);this.n=0}process(i){const x=i[0][0];if(x)for(const v of x){this.b[this.n++]=v;if(this.n===1600){this.port.postMessage(this.b.slice());this.n=0}}return true}})';
     await c.audioWorklet.addModule(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     const n=new AudioWorkletNode(c,'cap');c.createMediaStreamSource(this.mic).connect(n);let floor=.004,pre=[];
