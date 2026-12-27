@@ -7,10 +7,10 @@ const q1=new THREE.Quaternion(),q2=new THREE.Quaternion(),q3=new THREE.Quaternio
 const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 
 const EXPR={
-  neutro:{mouthSmileLeft:.16,mouthSmileRight:.16,eyeSquintLeft:.12,eyeSquintRight:.12},
-  sorride:{mouthSmileLeft:.48,mouthSmileRight:.48,cheekSquintLeft:.4,cheekSquintRight:.4,eyeSquintLeft:.3,eyeSquintRight:.3},
-  seducente:{mouthSmileLeft:.5,mouthSmileRight:.32,eyeSquintLeft:.28,eyeSquintRight:.28,browOuterUpLeft:.4,browDownRight:.12},
-  ride:{mouthSmileLeft:.85,mouthSmileRight:.85,jawOpen:.18,cheekSquintLeft:.7,cheekSquintRight:.7,eyeSquintLeft:.55,eyeSquintRight:.55},
+  neutro:{mouthSmileLeft:.05,mouthSmileRight:.05,eyeSquintLeft:.12,eyeSquintRight:.12},
+  sorride:{mouthSmileLeft:.34,mouthSmileRight:.34,cheekSquintLeft:.4,cheekSquintRight:.4,eyeSquintLeft:.3,eyeSquintRight:.3},
+  seducente:{mouthSmileLeft:.32,mouthSmileRight:.18,eyeSquintLeft:.28,eyeSquintRight:.28,browOuterUpLeft:.4,browDownRight:.12},
+  ride:{mouthSmileLeft:.62,mouthSmileRight:.62,jawOpen:.18,cheekSquintLeft:.7,cheekSquintRight:.7,eyeSquintLeft:.55,eyeSquintRight:.55},
   sorpresa:{browInnerUp:.7,browOuterUpLeft:.6,browOuterUpRight:.6,eyeWideLeft:.55,eyeWideRight:.55,jawOpen:.12},
   pensa:{browInnerUp:.2,browDownLeft:.28,mouthPressLeft:.3,mouthPressRight:.3,mouthLeft:.15},
   triste:{browInnerUp:.6,mouthFrownLeft:.4,mouthFrownRight:.4,eyeSquintLeft:.15,eyeSquintRight:.15},
@@ -49,12 +49,12 @@ export class Avatar{
       if(o.morphTargetDictionary)this.faceMeshes.push(o);
       const m=o.material;
       if(o.name==='face')o.material=this.faceMat(m.map);
-      else if(o.name==='eyes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,alphaTest:.5,roughness:.08,metalness:0,emissiveMap:iris,emissive:0xffffff,emissiveIntensity:.75,envMapIntensity:1.2}));
-      else if(o.name==='brows')o.material=this.patch(new THREE.MeshStandardMaterial({color:0x4a3630,roughness:1,envMapIntensity:.4,side:2}));
-      else if(o.name==='lashes')o.material=this.patch(new THREE.MeshStandardMaterial({color:0x08080a,roughness:.7,side:2}));
-      else if(o.name==='hair'){o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xffffff,roughness:.45,metalness:.1,side:2,alphaTest:.5}),{frag:`{float l=dot(diffuseColor.rgb,vec3(.3,.6,.1));diffuseColor.rgb=mix(vec3(.10,.11,.15),vec3(.95,.97,1.),smoothstep(0.,.34,l));}`});this.hair=o;}
-      else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,roughness:.35}));
+      else if(o.name==='eyes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,alphaTest:.5,roughness:.08,metalness:0,emissiveMap:iris,emissive:0xffffff,envMapIntensity:1.1}),{emis:'totalEmissiveRadiance*=uGlow*(.55+.8*uLevel);'});
+      else if(o.name==='lashes')o.material=this.patch(new THREE.MeshStandardMaterial({color:0x0a0708,roughness:.8,side:2}));
+      else if(o.name==='hair'){o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,roughness:.52,metalness:0,envMapIntensity:.4,side:2,alphaTest:.45}));this.hair=o;}
+      else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xc9c0ba,roughness:.4,envMapIntensity:.6}));
     });
+    if(this.hair)this.hair=this.skinHair(this.hair);
     this.bones.Head.attach(h);
     this.addCore();
     // animazioni
@@ -83,37 +83,44 @@ export class Avatar{
     mat.customProgramCacheKey=()=>pre+frag+emis+rough;
     return mat;
   }
+  // I capelli seguono la testa in alto e il busto dove poggiano sulle spalle
+  skinHair(o){
+    const B=this.bones,bones=[B.Head,B.Neck,B.Spine2],g=o.geometry,P=g.attributes.position,n=P.count,I=new Uint16Array(n*4),W=new Float32Array(n*4);
+    for(let i=0;i<n;i++){const y=P.getY(i),h=THREE.MathUtils.smoothstep(y,1.47,1.6),c=1-THREE.MathUtils.smoothstep(y,1.38,1.5);I.set([0,1,2,0],i*4);W.set([h,Math.max(0,1-h-c),c,0],i*4);const s=W[i*4]+W[i*4+1]+W[i*4+2];for(let k=0;k<3;k++)W[i*4+k]/=s}
+    g.setAttribute('skinIndex',new THREE.BufferAttribute(I,4));g.setAttribute('skinWeight',new THREE.BufferAttribute(W,4));
+    const m=new THREE.SkinnedMesh(g,o.material);m.name='hair';m.frustumCulled=false;m.position.setFromMatrixPosition(o.matrixWorld);m.quaternion.setFromRotationMatrix(o.matrixWorld);
+    o.removeFromParent();this.root.add(m);m.updateMatrixWorld(true);m.bind(new THREE.Skeleton(bones),m.matrixWorld);return m;
+  }
   shellMat(o){
-    o.geometry.computeBoundingBox();const s=(1.8/o.geometry.boundingBox.getSize(v1).x).toFixed(6);
-    return this.patch(new THREE.MeshStandardMaterial({color:0xe6eaf0,roughness:.24,metalness:.08,envMapIntensity:1.1}),{
-      emis:`{float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);totalEmissiveRadiance+=uGlow*f*.16;}`});
+    // busto e bacino rosso scuro, arti perlati
+    const g=o.geometry,J=g.attributes.skinIndex,W=g.attributes.skinWeight,c=new Float32Array(J.count*3),red=o.skeleton.bones.map(b=>/Spine|Hips|Shoulder|Neck/.test(b.name)),A=new THREE.Color(0x4d0309),L=new THREE.Color(0xe6eaf0);
+    for(let i=0;i<J.count;i++){let w=0;for(let k=0;k<4;k++)if(red[J.getComponent(i,k)])w+=W.getComponent(i,k);const q=w>.5?A:L;c.set([q.r,q.g,q.b],i*3)}
+    g.setAttribute('color',new THREE.BufferAttribute(c,3));
+    return this.patch(new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.24,metalness:.08,envMapIntensity:1.1}),{
+      emis:`{float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);totalEmissiveRadiance+=uGlow*f*.12;}`});
   }
   jointMat(){
     return this.patch(new THREE.MeshStandardMaterial({color:0x14171d,roughness:.33,metalness:.85,envMapIntensity:1.2}),{
       emis:`{float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),2.5);totalEmissiveRadiance+=uGlow*f*(.35+.5*uLevel);}`});
   }
   faceMat(map){
-    // pelle davanti, guscio perlato dietro, giuntura luminosa fra i due
-    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.46,metalness:0,envMapIntensity:.85}),{
-      pre:`float seamD(vec3 p){float a=length(vec2((p.y-1.638)/.098,(p.z-.155)/.098))-1.;return a*.098;}\n`,
-      frag:`float sd=seamD(vRest);float shell=smoothstep(-.0006,.0006,sd);float nk=smoothstep(1.565,1.561,vRest.y+vRest.z*.28-.012)*shell;
-        {vec3 sk=diffuseColor.rgb;float l=dot(sk,vec3(.33));float mouth=1.-smoothstep(.75,1.05,length(vec2(vRest.x/.031,(vRest.y-1.578)/.019)));float red=(sk.r-sk.g)/max(sk.r,.01);
-        float lip=mouth*smoothstep(.36,.5,red);sk=mix(sk,l*vec3(1.24,.95,.80),(1.-lip)*(.15+.65*smoothstep(.3,.5,red)));sk=mix(sk,vec3(l)*vec3(1.35,.62,.68),lip*.75);
-        vec3 sh=mix(vec3(.80,.83,.87),vec3(.012,.014,.02),nk);
-        float g=smoothstep(.0045,.002,abs(sd-.004));sh*=1.-.92*g;
-        diffuseColor.rgb=mix(sk,sh,shell);}`,
-      rough:`roughnessFactor=mix(roughnessFactor,mix(.24,.35,nk),shell);metalnessFactor=mix(0.,mix(.08,.85,nk),shell);`,
-      emis:`{float ln=smoothstep(.0016,.0004,abs(sd-.004))*smoothstep(1.55,1.57,vRest.y);
+    // pelle fino alla mandibola, sotto il collo meccanico ad anelli
+    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.5,metalness:0,envMapIntensity:.8}),{
+      frag:`float nd=vRest.y+vRest.z*.28-1.577;float nk=smoothstep(.0008,-.0008,nd);
+        diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.014,.02),nk);`,
+      rough:`roughnessFactor=mix(roughnessFactor,.35,nk);metalnessFactor=.85*nk;`,
+      emis:`{float ln=smoothstep(.0018,.0005,abs(nd+.002));
         float ring=nk*smoothstep(.0014,.0005,abs(fract((vRest.y+vRest.z*.28)/.022)*.022-.011));
         float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);
-        totalEmissiveRadiance+=uGlow*(ln*(1.1+1.6*uLevel)+ring*(.35+.9*uLevel)+shell*f*.16);}`});
+        totalEmissiveRadiance+=uGlow*(ln*(.9+1.6*uLevel)+ring*(.35+.9*uLevel)+nk*f*.16);}`});
   }
   addCore(){
     // nucleo luminoso sul petto e vita snella che chiude il busto
     const g=new THREE.Group(),glow=this.patch(new THREE.MeshStandardMaterial({color:0x000000}),{emis:'totalEmissiveRadiance+=uGlow*(1.+2.*uLevel+.15*sin(uTime*2.));'});
     const dark=this.jointMat();
     const ring=new THREE.Mesh(new THREE.TorusGeometry(.021,.0028,10,48),glow),rim=new THREE.Mesh(new THREE.TorusGeometry(.028,.004,10,48),dark),dot=new THREE.Mesh(new THREE.CircleGeometry(.009,24),glow);
-    dot.position.z=.002;g.add(ring,rim,dot);g.position.set(0,1.375,.2);
+    const back=new THREE.Mesh(new THREE.CircleGeometry(.027,40),dark);back.position.z=.001;dot.position.z=.003;g.add(ring,rim,dot,back);g.position.set(0,1.375,.2);
     // appoggia il nucleo sulla superficie del busto
     this.root.updateMatrixWorld(true);const meshes=[];this.root.traverse(o=>{if(o.isSkinnedMesh)meshes.push(o)});
     const hit=new THREE.Raycaster(new THREE.Vector3(0,1.36,1),new THREE.Vector3(0,0,-1)).intersectObjects(meshes,false)[0];

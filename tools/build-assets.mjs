@@ -1,5 +1,5 @@
 // Prepara i modelli 3D: volto umano (MPFB, CC0) + corpo androide (X Bot, Mixamo).
-// Uso: node tools/build-assets.mjs <mpfb.glb> <Xbot.glb> <cartella-uscita>
+// Uso: node tools/build-assets.mjs <volto.glb, da volto_blender.py> <Xbot.glb> <cartella-uscita>
 import {NodeIO} from '@gltf-transform/core';
 import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
 import {prune,dedup,sparse} from '@gltf-transform/functions';
@@ -25,22 +25,10 @@ function filterPrimitive(doc,prim,keep){
   prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(ni)).setBuffer(buf));
 }
 
-const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
-const bump=(d,r)=>1-smooth(0,1,d/r);
-// Rimodella il volto di partenza: mento piu' sottile, occhi e labbra piu' grandi, naso e fronte piu' piccoli
-function sculpt(x,y,z){
-  const jaw=1-smooth(1.545,1.635,y),front=smooth(.0,.07,z);
-  x*=1-.11*jaw*front*smooth(1.50,1.54,y);
-  const nose=bump(Math.hypot((y-1.617)/.028,x/.024),1)*smooth(.125,.15,z);x*=1-.2*nose;z-=.004*nose;
-  for(const s of [-1,1]){const ex=s*.0325,d=Math.hypot(x-ex,(y-1.652)*1.15);const k=.15*bump(d,.038)*smooth(.07,.1,z);x=ex+(x-ex)*(1+k);y=1.652+(y-1.652)*(1+k);}
-  const lip=bump(Math.hypot(x/.034,(y-1.578)/.022),1)*smooth(.1,.12,z);y=1.578+(y-1.578)*(1+.28*lip);z+=.003*lip;
-  if(y>1.675)y=1.675+(y-1.675)*(1-.13*smooth(1.675,1.72,y));
-  return [x,y,z];
-}
 // ---------- testa ----------
 {
   const doc=await io.read(headSrc),root=doc.getRoot();
-  const rename={'Human':'face','Human.high-poly':'eyes','Human.mindfront_eyebrows_02':'brows','Human.mindfront_eyelashes_02':'lashes','Human.ponytail01':'hair','Human.teeth_base':'teeth','Human.tongue01':'tongue'};
+  const rename={'Human':'face','Human.high-poly':'eyes','Human.mindfront_eyelashes_02':'lashes','Human.hair':'hair','Human.teeth_base':'teeth','Human.tongue01':'tongue'};
   const scene=root.listScenes()[0],keepNodes=[];
   for(const n of root.listNodes()){
     if(!n.getMesh())continue;
@@ -52,7 +40,6 @@ function sculpt(x,y,z){
         const a=t.getAttribute('POSITION').getArray();for(let i=0;i<a.length;i++)if(Math.abs(a[i])<2e-5)a[i]=0;}
       if(n.getName()==='face'){const pos=p.getAttribute('POSITION').getArray();
         filterPrimitive(doc,p,i=>pos[i*3+1]>1.462&&(pos[i*3+1]>1.54||Math.abs(pos[i*3])<0.085));}
-      {const a=p.getAttribute('POSITION'),b=a.getArray();for(let i=0;i<b.length;i+=3)b.set(sculpt(b[i],b[i+1],b[i+2]),i);a.setArray(b);}
     }
   }
   root.listSkins().forEach(s=>s.dispose());
@@ -65,15 +52,15 @@ function sculpt(x,y,z){
       const {data,info}=await img.resize(1024,1024).ensureAlpha().raw().toBuffer({resolveWithObject:true});
       const em=Buffer.alloc(1024*1024*3);
       for(const [cx,cy] of [[725,307],[299,725]])for(let y=cy-135;y<cy+135;y++)for(let x=cx-135;x<cx+135;x++){
-        const r=Math.hypot(x-cx,y-cy);if(r>124)continue;const o=(y*1024+x)*4;
-        const l=Math.min(1,(data[o]*.6+data[o+1]*.3+data[o+2]*.1)/70),limb=1-Math.max(0,(r-98)/26)*.8,pupil=r<41?0:Math.min(1,(r-41)/9);
-        const v=pupil*limb*(.35+.75*l),e=3*(y*1024+x);
-        const c=[70*v,175*v,225*v];for(let k=0;k<3;k++){data[o+k]=Math.min(255,c[k]);em[e+k]=Math.min(255,c[k]*.9*(r<112?1:0))}
+        const r=Math.hypot(x-cx,y-cy);if(r>124)continue;const o=(y*1024+x)*4,e=3*(y*1024+x);
+        const l=Math.min(1,(data[o]*.6+data[o+1]*.3+data[o+2]*.1)/70),limb=1-Math.max(0,(r-100)/24)*.75,pupil=r<41?0:Math.min(1,(r-41)/7);
+        const v=pupil*limb*(.45+.75*l),c=[92*v,50*v,28*v],ring=Math.max(0,1-Math.abs(r-106)/5);
+        for(let k=0;k<3;k++){data[o+k]=Math.min(255,c[k]);em[e+k]=255*ring}
       }
       await sharp(em,{raw:{width:1024,height:1024,channels:3}}).resize(512,512).webp({quality:85}).toFile(out+'/iris.webp');
       img=sharp(data,{raw:{width:1024,height:1024,channels:4}}).resize(512,512);
     }else if(/skinned/.test(name))img=img.removeAlpha().resize(2048,2048);
-    else if(/ponytail/.test(name))img=img.resize(1024,1024);
+    else if(/capelli/.test(name))img=img.resize(1024,512);
     else img=img.removeAlpha().resize(256,256);
     t.setImage(await img.webp({quality:88}).toBuffer()).setMimeType('image/webp');
   }

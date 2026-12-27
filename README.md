@@ -21,9 +21,11 @@ Se scegli Claude Opus 5.6, richiede che Anthropic conservi i dati per 30 giorni.
 
 ## Modelli 3D
 
-- Volto e capelli: `mpfb.glb` dal progetto [TalkingHead](https://github.com/met4citizen/TalkingHead), creato con MPFB, licenza CC0, qui rimodellato.
+- Volto e capelli: `mpfb.glb` dal progetto [TalkingHead](https://github.com/met4citizen/TalkingHead), creato con MPFB, licenza CC0, rimodellato in Blender con le forme CC0 di [MPFB2](https://github.com/makehumancommunity/mpfb2). La pelle del viso parte da un'immagine generata con l'IA, che non è nel repository. I capelli sono generati dallo script.
 - Corpo e animazioni: X Bot di Adobe Mixamo, dagli esempi di [three.js](https://github.com/mrdoob/three.js), senza la testa originale. Valgono le condizioni d'uso di Mixamo.
-- Si rigenerano con `npm run assets -- mpfb.glb Xbot.glb assets`.
+- Si rigenerano in due passi (Python con il modulo `bpy`, poi Node). `front.png` è l'immagine frontale del viso; i punti di riferimento nello script valgono solo per quella usata qui:
+  - `python tools/volto_blender.py mpfb.glb <mpfb2>/src/mpfb/data front.png assets/body.glb volto.glb`
+  - `npm run assets -- volto.glb Xbot.glb assets`
 
 ## Pubblicazione
 
