@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-// Gonna: poche particelle simulate (gravità, tessuto che non si allunga, urti con gambe, bacino, mani e pavimento)
+// Gonna del tubino, elastica in larghezza: poche particelle simulate (gravità, tessuto che non si allunga, urti con gambe, bacino, mani e pavimento)
 // guidano la superficie fine modellata in Blender, che conserva le sue pieghe.
 const CT=40,CR=11,STEP=1/72,v=new THREE.Vector3(),m=new THREE.Matrix4();
 export class Skirt{
@@ -15,7 +15,7 @@ export class Skirt{
     this.goal=new Float32Array(this.n*3);this.p=new Float32Array(this.n*3);this.q=new Float32Array(this.n*3);
     // legami di distanza: verticali, orizzontali, diagonali e di piega
     const L=[],id=(r,c)=>r*CT+(c+CT)%CT,add=(a,b,k)=>L.push([a,b,k]);
-    for(let r=0;r<CR;r++)for(let c=0;c<CT;c++){if(r+1<CR){add(id(r,c),id(r+1,c),1);add(id(r,c),id(r+1,c+1),.35);add(id(r,c+1),id(r+1,c),.35)}if(r)add(id(r,c),id(r,c+1),.8);if(r+2<CR)add(id(r,c),id(r+2,c),.22);if(r)add(id(r,c),id(r,c+2),.12)}
+    for(let r=0;r<CR;r++)for(let c=0;c<CT;c++){if(r+1<CR){add(id(r,c),id(r+1,c),1);add(id(r,c),id(r+1,c+1),.35);add(id(r,c+1),id(r+1,c),.35)}if(r)add(id(r,c),id(r,c+1),-.8);if(r+2<CR)add(id(r,c),id(r+2,c),.22);if(r)add(id(r,c),id(r,c+2),.12)}
     this.la=new Uint16Array(L.map(l=>l[0]*3));this.lb=new Uint16Array(L.map(l=>l[1]*3));this.lk=new Float32Array(L.map(l=>l[2]));this.ll=new Float32Array(L.length);const a=this.rest;
     L.forEach(([i,j],k)=>{this.ll[k]=Math.hypot(a[i*3]-a[j*3],a[i*3+1]-a[j*3+1],a[i*3+2]-a[j*3+2])});
     // superficie fine: interpolazione cubica delle particelle più lo scarto delle pieghe
@@ -23,9 +23,9 @@ export class Skirt{
     for(let r=0;r<nr;r++)for(let c=0;c<nt;c++){const fr=r*(CR-1)/(nr-1),fc=c*CT/nt,r0=Math.min(CR-2,Math.floor(fr)),c0=Math.floor(fc),a=cub(fr-r0),b=cub(fc-c0);for(let i=0;i<4;i++)for(let j=0;j<4;j++){const k=(r*nt+c)*16+i*4+j;this.wi[k]=3*id(Math.min(CR-1,Math.max(0,r0+i-1)),c0+j-1);this.ww[k]=a[i]*b[j]}}
     this.S=new Float32Array(N*3);this.F=new Float32Array(N*9);this.off=new Float32Array(N*3);this.surface(this.rest);
     for(let i=0;i<N;i++){const dx=P.getX(i)-this.S[i*3],dy=P.getY(i)-this.S[i*3+1],dz=P.getZ(i)-this.S[i*3+2];for(let k=0;k<3;k++)this.off[i*3+k]=dx*this.F[i*9+k*3]+dy*this.F[i*9+k*3+1]+dz*this.F[i*9+k*3+2]}
-    const G=new THREE.BufferGeometry();this.pa=new THREE.BufferAttribute(new Float32Array(P.array),3).setUsage(THREE.DynamicDrawUsage);this.na=new THREE.BufferAttribute(new Float32Array(N*3),3).setUsage(THREE.DynamicDrawUsage);G.setAttribute('position',this.pa);G.setAttribute('normal',this.na);G.setIndex(g.index);
-    this.mesh=new THREE.Mesh(G,mesh.material);this.mesh.name='skirt';this.mesh.frustumCulled=false;root.add(this.mesh);mesh.removeFromParent();this.acc=0;this.fresh=true;this.its=7;this.ms=0;
-    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.081,.069],[s+'Leg',s+'Foot',.058,.041],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.102,.102,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.097,.09]);
+    const G=new THREE.BufferGeometry();this.pa=new THREE.BufferAttribute(new Float32Array(P.array),3).setUsage(THREE.DynamicDrawUsage);this.na=new THREE.BufferAttribute(new Float32Array(N*3),3).setUsage(THREE.DynamicDrawUsage);G.setAttribute('position',this.pa);G.setAttribute('normal',this.na);for(const k of ['_ao','_orlo','uv'])if(g.attributes[k])G.setAttribute(k,g.attributes[k]);G.setIndex(g.index);
+    this.mesh=new THREE.Mesh(G,mesh.material);this.mesh.name='skirt';this.mesh.frustumCulled=false;this.mesh.castShadow=this.mesh.receiveShadow=true;root.add(this.mesh);mesh.removeFromParent();this.acc=0;this.fresh=true;this.its=7;this.ms=0;
+    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.074,.064],[s+'Leg',s+'Foot',.058,.041],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.080,.080,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.056,.052]);
     this.caps=new Float32Array(this.capsules.length*8);this.legs=this.capsules.flatMap((c,i)=>/Leg$/.test(c[0])&&!/UpLeg$/.test(c[1])?[i*8]:[]);this.stuck=new Uint8Array(this.n);this.last=new THREE.Vector3();
   }
   // interpola le particelle e calcola la terna locale (lungo l'orlo, verso il basso, normale)
@@ -51,13 +51,13 @@ export class Skirt{
   step(){
     const {p,q,goal,n,la,lb,ll,lk,caps}=this,s=this.root.scale.x,g=9.81*STEP*STEP,floor=this.root.position.y+.012;
     for(let i=0;i<CT;i++)for(let k=0;k<3;k++)p[i*3+k]=q[i*3+k]=goal[i*3+k];
-    for(let i=CT;i<n;i++){const t=Math.floor(i/CT)/(CR-1),pull=this.stuck[i]?.16:.045*(1-t)*(1-t)+.012,o=i*3;for(let k=0;k<3;k++){const x=p[o+k];let d=(x-q[o+k])*.965;d=d>.05?.05:d<-.05?-.05:d;q[o+k]=x;p[o+k]=x+d+(goal[o+k]-x)*pull-(k===1?g*.55:0)}}
+    for(let i=CT;i<n;i++){const t=Math.floor(i/CT)/(CR-1),pull=this.stuck[i]?.16:.10*(1-t)*(1-t)+.03,o=i*3;for(let k=0;k<3;k++){const x=p[o+k];let d=(x-q[o+k])*.965;d=d>.05?.05:d<-.05?-.05:d;q[o+k]=x;p[o+k]=x+d+(goal[o+k]-x)*pull-(k===1?g*.55:0)}}
     for(let it=0;it<this.its;it++){
-      for(let e=0;e<la.length;e++){const a=la[e],b=lb[e],dx=p[b]-p[a],dy=p[b+1]-p[a+1],dz=p[b+2]-p[a+2],d=Math.sqrt(dx*dx+dy*dy+dz*dz)||1e-6,f=(d-ll[e]*s)/d*lk[e],wa=a<CT*3?0:b<CT*3?1:.5,wb=b<CT*3?0:a<CT*3?1:.5;
+      for(let e=0;e<la.length;e++){const a=la[e],b=lb[e],dx=p[b]-p[a],dy=p[b+1]-p[a+1],dz=p[b+2]-p[a+2],d=Math.sqrt(dx*dx+dy*dy+dz*dz)||1e-6,r=d-ll[e]*s,f=r/d*(lk[e]>0?lk[e]:r>0?.3:.8),wa=a<CT*3?0:b<CT*3?1:.5,wb=b<CT*3?0:a<CT*3?1:.5;
         p[a]+=dx*f*wa;p[a+1]+=dy*f*wa;p[a+2]+=dz*f*wa;p[b]-=dx*f*wb;p[b+1]-=dy*f*wb;p[b+2]-=dz*f*wb}
       if(it%2===0)for(let i=CT;i<n;i++){if(this.stuck[i])continue;const o=i*3;let x=p[o],y=p[o+1],z=p[o+2];
         for(let c=0;c<caps.length;c+=8){const ax=caps[c],ay=caps[c+1],az=caps[c+2],bx=caps[c+3]-ax,by=caps[c+4]-ay,bz=caps[c+5]-az;let t=((x-ax)*bx+(y-ay)*by+(z-az)*bz)/(bx*bx+by*by+bz*bz);t=t<0?0:t>1?1:t;
-          const dx=x-ax-bx*t,dy=y-ay-by*t,dz=z-az-bz*t,r=caps[c+6]+(caps[c+7]-caps[c+6])*t+.016,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const d=Math.sqrt(d2),k=(r-d)/d;x+=dx*k;y+=dy*k;z+=dz*k;q[o]+=(x-q[o])*.08;q[o+1]+=(y-q[o+1])*.08;q[o+2]+=(z-q[o+2])*.08}}
+          const dx=x-ax-bx*t,dy=y-ay-by*t,dz=z-az-bz*t,r=caps[c+6]+(caps[c+7]-caps[c+6])*t+.010,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const d=Math.sqrt(d2),k=(r-d)/d;x+=dx*k;y+=dy*k;z+=dz*k;q[o]+=(x-q[o])*.08;q[o+1]+=(y-q[o+1])*.08;q[o+2]+=(z-q[o+2])*.08}}
         if(y<floor)y=floor;p[o]=x;p[o+1]=y;p[o+2]=z}
     }
   }
@@ -75,7 +75,7 @@ export class Skirt{
     const K=this.lcaps||=new Float32Array(this.caps.length),Q=this.caps,s=this.root.scale.x;
     for(let c=0;c<Q.length;c+=8){for(let k=0;k<6;k+=3)for(let j=0;j<3;j++)K[c+k+j]=e[j]*Q[c+k]+e[4+j]*Q[c+k+1]+e[8+j]*Q[c+k+2]+e[12+j];K[c+6]=Q[c+6]/s;K[c+7]=Q[c+7]/s}
     for(let o=nt*6;o<nt*nr*3;o+=3)for(const c of this.legs){const ax=K[c],ay=K[c+1],az=K[c+2],bx=K[c+3]-ax,by=K[c+4]-ay,bz=K[c+5]-az,x=A[o]-ax,y=A[o+1]-ay,z=A[o+2]-az;let t=(x*bx+y*by+z*bz)/(bx*bx+by*by+bz*bz);t=t<0?0:t>1?1:t;
-      const dx=x-bx*t,dy=y-by*t,dz=z-bz*t,r=K[c+6]+(K[c+7]-K[c+6])*t+.008,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const k=r/Math.sqrt(d2)-1;A[o]+=dx*k;A[o+1]+=dy*k;A[o+2]+=dz*k}}
+      const dx=x-bx*t,dy=y-by*t,dz=z-bz*t,r=K[c+6]+(K[c+7]-K[c+6])*t+.006,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const k=r/Math.sqrt(d2)-1;A[o]+=dx*k;A[o+1]+=dy*k;A[o+2]+=dz*k}}
     for(let r=0;r<nr;r++)for(let c=0;c<nt;c++){const i=3*(r*nt+c),a=3*(r*nt+(c+1)%nt),b=3*(r*nt+(c+nt-1)%nt),d=3*(Math.min(nr-1,r+1)*nt+c),u=3*(Math.max(0,r-1)*nt+c),ax=A[a]-A[b],ay=A[a+1]-A[b+1],az=A[a+2]-A[b+2],dx=A[d]-A[u],dy=A[d+1]-A[u+1],dz=A[d+2]-A[u+2],x=dy*az-dz*ay,y=dz*ax-dx*az,z=dx*ay-dy*ax,l=Math.hypot(x,y,z)||1;N[i]=x/l;N[i+1]=y/l;N[i+2]=z/l}
     this.pa.needsUpdate=this.na.needsUpdate=true;
     // sul visore lento meno iterazioni, per non perdere fluidità

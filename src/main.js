@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {lights} from './look.js';
 import {Avatar,STATE_COLORS} from './avatar.js';
 import {Brain,Splitter,explain} from './brain.js';
 import {Room} from './room.js';
@@ -17,10 +17,9 @@ const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
 
 // ---------- scena ----------
 const renderer=new THREE.WebGLRenderer({canvas:$('scene'),antialias:true,alpha:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
 const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,.05,40);
-scene.environment=new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.75;
-const sun=new THREE.DirectionalLight(0xfff1e0,1.3);sun.position.set(1.5,3,2.5);scene.add(sun);
+const light=lights(scene,renderer);
 const orbit=new OrbitControls(camera,renderer.domElement);orbit.enablePan=false;orbit.enableDamping=true;orbit.maxPolarAngle=1.62;
 function frame(){const w=innerWidth,h=innerHeight,tall=h>w;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
   if(tall){camera.position.set(.2,1.5,3.1);orbit.target.set(0,1.08,0)}else{camera.position.set(.35,1.5,3);orbit.target.set(0,1.18,0)}
@@ -120,7 +119,7 @@ renderer.setAnimationLoop((time,xrFrame)=>{
       let sp=[vp.x+vd.x*1.7,vp.z+vd.z*1.7];if(room.grid)sp=room.path([vp.x,vp.z],sp)?.at(-1)||sp;
       avatar.place(new THREE.Vector3(sp[0],0,sp[1]),Math.atan2(vp.x-sp[0],vp.z-sp[1]));avatar.root.visible=true;avatar.reveal();placed=true;slow=0;setTimeout(greet,1900);}}
   if(!xr)orbit.update();
-  avatar.update(dt,cam);avatar.headWorld(vh);vh.y+=.05;voice.spatial(vh,cam);
+  avatar.update(dt,cam);light.follow(avatar.root,dt);avatar.headWorld(vh);vh.y+=.05;voice.spatial(vh,cam);
   if(xr&&placed){
     cam.getWorldPosition(vp);sub.visible=cfg.subs&&(line||state!=='speaking')&&!document.body.classList.contains('overlay');
     vd.copy(vp).sub(avatar.root.position).setY(0).normalize();

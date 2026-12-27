@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {Body,parseBody} from './body.js';
 import {Skirt} from './skirt.js';
+import {skinGrain,weave} from './look.js';
 
 const {clamp,lerp,damp}=THREE.MathUtils;
 const X=new THREE.Vector3(1,0,0),Y=new THREE.Vector3(0,1,0),Z=new THREE.Vector3(0,0,1);
@@ -9,7 +10,7 @@ const q1=new THREE.Quaternion(),q2=new THREE.Quaternion(),q3=new THREE.Quaternio
 const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 
 const EXPR={
-  neutro:{mouthSmileLeft:.05,mouthSmileRight:.05,eyeSquintLeft:.12,eyeSquintRight:.12},
+  neutro:{mouthSmileLeft:.12,mouthSmileRight:.12,eyeWideLeft:.03,eyeWideRight:.03},
   sorride:{mouthSmileLeft:.34,mouthSmileRight:.34,cheekSquintLeft:.4,cheekSquintRight:.4,eyeSquintLeft:.3,eyeSquintRight:.3},
   seducente:{mouthSmileLeft:.32,mouthSmileRight:.18,eyeSquintLeft:.28,eyeSquintRight:.28,browOuterUpLeft:.4,browDownRight:.12},
   ride:{mouthSmileLeft:.62,mouthSmileRight:.62,jawOpen:.18,cheekSquintLeft:.7,cheekSquintRight:.7,eyeSquintLeft:.55,eyeSquintRight:.55},
@@ -23,7 +24,20 @@ export const STATE_COLORS={idle:0x39c8ff,listening:0x2be8c0,thinking:0xa97bff,sp
 const GLSL_REVEAL=`if(vWorldY>uReveal)discard;`;
 const GLSL_EDGE=`totalEmissiveRadiance+=uGlow*3.*smoothstep(.05,0.,uReveal-vWorldY);`;
 
-const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.055*smoothstep(.47,.59,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
+const GLSL_AO=`{float a=clamp(vAO*1.25,0.,1.);reflectedLight.indirectDiffuse*=a*a;reflectedLight.indirectSpecular*=a*a;reflectedLight.directDiffuse*=mix(1.,a,.45);reflectedLight.directSpecular*=a;}`;
+// diffusione sotto la pelle, approssimata: il bordo fra luce e ombra si allarga e si scalda
+const SKIN_LIGHT=`{float d=dot(normal,directionalLights[0].direction),w=clamp((d+.45)/1.45,0.,1.);w=w*w-max(d,0.)*max(d,0.)*.9;
+  reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*max(w,0.)*vec3(.15,.06,.045);
+  float f=pow(1.-clamp(dot(normal,geometryViewDir),0.,1.),3.);reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.30,.16,.12)*f*.5;}`;
+const CLOTH_LIGHT=`{float f=pow(1.-clamp(dot(normal,geometryViewDir),0.,1.),2.5);reflectedLight.indirectDiffuse+=vec3(.42,.035,.05)*f*.35;}`;
+// riflessi lungo le ciocche: due bande, una chiara e una bruna, spostate dal disegno dei fili
+const HAIR_LIGHT=`{vec3 T=normalize(vFilo+vec3(1e-6));
+  float n=(sampledDiffuseColor.r*14.-.5)*.16;vec3 V=geometryViewDir,N=normal;
+  for(int i=0;i<2;i++){vec3 L=i==0?directionalLights[0].direction:normalize((viewMatrix*vec4(-.25,1.,.35,0.)).xyz);vec3 H=normalize(L+V);
+    vec3 C=i==0?directionalLights[0].color*.34:vec3(.42,.45,.5);float wrap=clamp((dot(N,L)+.35)/1.35,0.,1.);
+    float a=dot(normalize(T+N*(n+.06)),H),b=dot(normalize(T+N*(n-.10)),H);
+    reflectedLight.directSpecular+=C*wrap*(pow(sqrt(max(0.,1.-a*a)),160.)*vec3(.13,.12,.115)+pow(sqrt(max(0.,1.-b*b)),36.)*vec3(.05,.031,.023));}}`;
+const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.075*smoothstep(.47,.59,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
 export class Avatar{
   constructor(){
     this.root=new THREE.Group();
@@ -49,18 +63,21 @@ export class Avatar{
     const h=head.scene;h.position.set(0,body.scene.userData.lift||0,0);this.root.add(h);h.updateMatrixWorld(true);
     this.faceMeshes=[];
     h.traverse(o=>{
-      if(!o.isMesh)return;o.frustumCulled=false;
+      if(!o.isMesh)return;o.frustumCulled=false;o.castShadow=/face|hair/.test(o.name);o.receiveShadow=true;
       if(o.morphTargetDictionary)this.faceMeshes.push(o);
       const m=o.material;
       if(o.name==='face')o.material=this.faceMat(m.map);
-      else if(o.name==='eyes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,alphaTest:.5,roughness:.08,metalness:0,emissiveMap:iris,emissive:0xffffff,envMapIntensity:1.1}),{emis:'totalEmissiveRadiance*=uGlow*(.55+.8*uLevel);'});
+      else if(o.name==='eyes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,alphaTest:.5,color:0xd9d0cb,roughness:.13,metalness:0,emissiveMap:iris,emissive:0xffffff,envMapIntensity:.55}),{emis:'totalEmissiveRadiance*=uGlow*(.55+.8*uLevel);'});
       else if(o.name==='lashes')o.material=this.patch(new THREE.MeshStandardMaterial({color:0x0a0708,roughness:.8,side:2}));
-      else if(o.name==='hair'){o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,roughness:.52,metalness:0,envMapIntensity:.4,side:2,alphaTest:.45}));this.hair=o;}
+      else if(o.name==='hair'){o.material=this.hairMat(m.map);this.filo(o.geometry);this.hair=o}
       else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xc9c0ba,roughness:.4,envMapIntensity:.6}));
     });
     const face=this.faceMeshes.find(o=>o.name==='face'),w=face.geometry.attributes._collo;this.faceMeshes[this.faceMeshes.indexOf(face)]=this.skinTo(face,i=>[w.getX(i),w.getY(i),w.getZ(i)]);
     if(this.hair)this.hair=this.skinHair(this.hair);
     body.scene.traverse(o=>{if(o.isMesh)o.material=o.name==='skin'?this.faceMat(face.material.map):o.name==='shoes'?this.shoeMat():this.dressMat(o.name)});
+    body.scene.traverse(o=>{if(!o.isMesh)return;o.castShadow=o.receiveShadow=true;
+      // coordinate della trama: giro del corpo e altezza, in centimetri di stoffa
+      if(o.name==='dress'||o.name==='skirt'){const P=o.geometry.attributes.position,U=new Float32Array(P.count*2);for(let i=0;i<P.count;i++){U[i*2]=Math.round(Math.atan2(P.getX(i),P.getZ(i)-.012)/(2*Math.PI)*1e5)/1e5*48;U[i*2+1]=P.getY(i)*60}o.geometry.setAttribute('uv',new THREE.BufferAttribute(U,2))}});
     this.bones.Head.attach(h);
     this.root.scale.setScalar(HEIGHT);this.root.updateMatrixWorld(true);
     this.skirt=new Skirt(body.scene.getObjectByName('skirt'),this.bones,this.root,120,22);
@@ -76,19 +93,26 @@ export class Avatar{
     this.shadow.rotation.x=-Math.PI/2;this.shadow.position.y=.004;this.root.add(this.shadow);
     return this;
   }
-  // Aggiunge a ogni materiale l'effetto di comparsa e, se serve, codice proprio
-  patch(mat,{frag='',emis='',pre='',rough='',vert=''}={}){
+  // Aggiunge a ogni materiale l'effetto di comparsa, le ombre morbide precalcolate (_ao) e, se serve, codice proprio
+  patch(mat,{frag='',emis='',pre='',rough='',vert='',light='',ao=false}={}){
     mat.onBeforeCompile=s=>{
       Object.assign(s.uniforms,this.u);
-      s.vertexShader='varying vec3 vRest;varying float vWorldY;\n'+s.vertexShader
-        .replace('#include <begin_vertex>','#include <begin_vertex>\nvRest=position;')
-        .replace('#include <project_vertex>','#include <project_vertex>\nvWorldY=(modelMatrix*vec4(transformed,1.)).y;'+vert);
-      s.fragmentShader='varying vec3 vRest;varying float vWorldY;uniform vec3 uGlow;uniform float uLevel,uTime,uReveal;\n'+pre+s.fragmentShader
+      s.vertexShader='varying vec3 vRest;varying float vWorldY;'+(ao?'attribute float _ao;varying float vAO;':'')+(/vFilo/.test(light)?'attribute vec3 filo;varying vec3 vFilo;':'')+(/vOrlo/.test(frag)?'attribute float _orlo;varying float vOrlo;':'')+'\n'+s.vertexShader
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvRest=position;'+(ao?'vAO=_ao;':'')+(/vOrlo/.test(frag)?'vOrlo=_orlo;':''))
+        .replace('#include <project_vertex>','#include <project_vertex>\nvWorldY=(modelMatrix*vec4(transformed,1.)).y;'+vert+(/vFilo/.test(light)?`
+#ifdef USE_SKINNING
+vFilo=normalMatrix*mat3(bindMatrixInverse*skinMatrix*bindMatrix)*filo;
+#else
+vFilo=normalMatrix*filo;
+#endif
+`:''));
+      s.fragmentShader='varying vec3 vRest;varying float vWorldY;uniform vec3 uGlow;uniform float uLevel,uTime,uReveal;\n'+(ao?'varying float vAO;':'')+(/vFilo/.test(light)?'varying vec3 vFilo;':'')+(/vOrlo/.test(frag)?'varying float vOrlo;':'')+pre+'\n'+s.fragmentShader
         .replace('#include <map_fragment>','#include <map_fragment>\n'+GLSL_REVEAL+frag)
         .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n'+rough)
-        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+emis+GLSL_EDGE);
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+emis+GLSL_EDGE)
+        .replace('#include <lights_fragment_end>','#include <lights_fragment_end>\n'+light+(ao?GLSL_AO:''));
     };
-    mat.customProgramCacheKey=()=>pre+frag+emis+rough+vert;
+    mat.customProgramCacheKey=()=>pre+frag+emis+rough+vert+light+ao;
     return mat;
   }
   // I capelli seguono la testa in alto e il busto dove poggiano sulle spalle
@@ -101,24 +125,40 @@ export class Avatar{
     const B=this.bones,g=o.geometry,n=g.attributes.position.count,I=new Uint16Array(n*4),W=new Float32Array(n*4);
     for(let i=0;i<n;i++){const w=weights(i),s=w[0]+w[1]+w[2];I.set([0,1,2,0],i*4);for(let k=0;k<3;k++)W[i*4+k]=w[k]/s}
     g.setAttribute('skinIndex',new THREE.BufferAttribute(I,4));g.setAttribute('skinWeight',new THREE.BufferAttribute(W,4));
-    const m=new THREE.SkinnedMesh(g,o.material);m.name=o.name;m.frustumCulled=false;m.position.setFromMatrixPosition(o.matrixWorld);m.quaternion.setFromRotationMatrix(o.matrixWorld);
+    const m=new THREE.SkinnedMesh(g,o.material);m.name=o.name;m.frustumCulled=false;m.castShadow=o.castShadow;m.receiveShadow=true;m.position.setFromMatrixPosition(o.matrixWorld);m.quaternion.setFromRotationMatrix(o.matrixWorld);
     if(o.morphTargetDictionary){m.morphTargetDictionary=o.morphTargetDictionary;m.morphTargetInfluences=o.morphTargetInfluences}
     o.removeFromParent();this.root.add(m);m.updateMatrixWorld(true);m.bind(new THREE.Skeleton([B.Head,B.Neck,B.Spine2]),m.matrixWorld);return m;
   }
+  // Pelle di volto e corpo: stessa texture, stesso materiale, così il collo non ha giunture.
+  // Pori, luce che filtra rossastra al bordo dell'ombra, zone più lucide su fronte, naso e labbra.
   // Cosce e spalle, nella profondità, stanno un po' più indietro: così non bucano l'abito quando si muove
-  // Pelle di volto e corpo: stessa texture, stesso materiale, così il collo non ha giunture
   faceMat(map){
-    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.5,metalness:0,envMapIntensity:.8}),{vert:UNDER_DRESS,
-      frag:`diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));`});
+    this.pores||=skinGrain();const b=this.pores;b.repeat.set(52,52);
+    return this.patch(new THREE.MeshStandardMaterial({map,bumpMap:b,bumpScale:.09,roughness:.54,metalness:0,envMapIntensity:.85}),{vert:UNDER_DRESS,ao:true,
+      frag:`diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));{float g=dot(diffuseColor.rgb,vec3(.3,.55,.15));diffuseColor.rgb=mix(vec3(g),diffuseColor.rgb,.80)*vec3(1.,.985,.95);}`,
+      rough:`{float t=smoothstep(.075,.02,abs(vRest.x))*smoothstep(1.55,1.58,vRest.y)*step(.06,vRest.z);roughnessFactor-=.10*t;roughnessFactor-=.10*smoothstep(.10,.22,diffuseColor.r-diffuseColor.g*1.5);}`,
+      light:SKIN_LIGHT});
   }
   dressMat(part){const under=part==='shorts';
-    // cuciture in vita e lungo il corpino, interno della gonna più scuro
-    return this.patch(new THREE.MeshStandardMaterial({color:0x8e0614,roughness:.82,metalness:0,envMapIntensity:.7,side:under?0:2}),{vert:under?UNDER_DRESS:'',
-      frag:under?'':`{float ax=abs(vRest.x),y=vRest.y,l=smoothstep(.0022,.0006,abs(y-1.0735));
-        float px=.055+.040*smoothstep(1.17,1.33,y);l=max(l,smoothstep(.0018,.0005,abs(ax-px))*step(1.0735,y)*smoothstep(1.345,1.335,y));
-        ${part==='skirt'?'':'diffuseColor.rgb*=1.-.55*l;'}if(!gl_FrontFacing)diffuseColor.rgb*=${part==='skirt'?'.35':'.7'};}`});
+    // crêpe opaco: trama fine, riflesso radente, cuciture sul corpino e lungo i bordi
+    this.cloth||=weave();const w=this.cloth;w.repeat.set(1,1);
+    return this.patch(new THREE.MeshStandardMaterial({color:0x960817,bumpMap:under?null:w,bumpScale:.5,roughness:.86,metalness:0,envMapIntensity:.8,side:under?0:2}),{vert:under?UNDER_DRESS:'',ao:!under,light:under?'':CLOTH_LIGHT,
+      frag:under?'':`{float ax=abs(vRest.x),y=vRest.y;float px=.055+.040*smoothstep(1.17,1.33,y);
+        ${part==='dress'?`float l=smoothstep(.0016,.0003,abs(ax-px))*smoothstep(1.05,1.08,y)*smoothstep(1.32,1.30,y),e=vOrlo*.05;l=max(l,.6*smoothstep(.0012,.0002,abs(e-.007)));diffuseColor.rgb*=1.-.38*l;`:''}
+        if(!gl_FrontFacing)diffuseColor.rgb*=.5;}`});
   }
-  shoeMat(){return this.patch(new THREE.MeshStandardMaterial({color:0x0a0a0c,roughness:.34,metalness:0,envMapIntensity:1,side:2}));}
+  hairMat(map){
+    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.9,metalness:0,envMapIntensity:.35,side:2,alphaTest:.3,alphaToCoverage:true}),{ao:true,light:HAIR_LIGHT});
+  }
+  // direzione dei fili, dalla radice alla punta, per i riflessi
+  filo(g){
+    const P=g.attributes.position,U=g.attributes.uv,I=g.index,F=new Float32Array(P.count*3),a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+    for(let i=0;i<I.count;i+=3){const [p,q,r]=[I.getX(i),I.getX(i+1),I.getX(i+2)];a.fromBufferAttribute(P,p);b.fromBufferAttribute(P,q).sub(a);c.fromBufferAttribute(P,r).sub(a);
+      const u1=U.getX(q)-U.getX(p),v1=U.getY(q)-U.getY(p),u2=U.getX(r)-U.getX(p),v2=U.getY(r)-U.getY(p),s=Math.sign(u1*v2-u2*v1)||1;b.multiplyScalar(-u2*s).addScaledVector(c,u1*s).normalize();
+      for(const k of [p,q,r]){F[k*3]+=b.x;F[k*3+1]+=b.y;F[k*3+2]+=b.z}}
+    g.setAttribute('filo',new THREE.BufferAttribute(F,3));
+  }
+  shoeMat(){return this.patch(new THREE.MeshStandardMaterial({color:0x0b0a0b,roughness:.42,metalness:0,envMapIntensity:1,side:2}),{ao:true});}
   setState(s){this.state=s;this.glowTarget.set(STATE_COLORS[s]??STATE_COLORS.idle);}
   setExpression(n,sec=5){if(EXPR[n]){this.expr=n;this.exprUntil=this.t+sec;}}
   gesture(n){

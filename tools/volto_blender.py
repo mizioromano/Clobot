@@ -1,7 +1,7 @@
 """Rimodella il volto in Blender: lineamenti (target MakeHuman CC0 e punti presi da un'immagine frontale), pelle, capelli lunghi neri.
 Uso: python tools/volto_blender.py mpfb.glb <cartella 'data' di mpfb2> frontale.png corpo.npz uscita.glb     (serve: pip install bpy)
 frontale.png: immagine 1408x1760 generata con IA; i punti in LM si riferiscono a quella."""
-import bpy, sys, os, gzip, math, random, os
+import bpy, sys, os, gzip, math, random
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from figura import busto
 import numpy as np
 from mathutils import Vector
@@ -177,6 +177,8 @@ lum = C @ np.array([.4, .45, .15]); k = lum/np.median(lum[(Q[:, 1] > 1.6) & (Q[:
 skin = tone*(1+grain[:, None]*.35)*(1-.10*ss(.06, -.02, Q[:, 2])[:, None])
 lb = np.clip(soft(lum, 2)/np.maximum(soft(lum, 45), .05), .6, 1.25); sotto = ss(1.50, 1.44, Q[:, 1]); warm = np.array([1, .93, .90])
 skin = skin*(1-sotto)[:, None]+tone*(1+(lb-1)[:, None]*.75)*np.where((lb < 1)[:, None], warm**((1-lb)[:, None]*3), 1)*(1-.05*sotto)[:, None]*sotto[:, None]
+for pt in ([(538, 432), (560, 416), (625, 412), (670, 432), (660, 446), (600, 436)], [(748, 428), (770, 402), (840, 380), (896, 414), (840, 404), (770, 428)]):   # sopracciglia più scure e piene
+    b_ = np.exp(-(np.maximum(0, -poly(pt))/7)**2)[..., None]; flat = flat*(1-b_)+b_*np.minimum(flat, tone*np.clip(flat/tone, .02, 1)**2.1)
 c1, c2 = sample(flat, g1), sample(flat, g2)
 skin = skin*(1-w1-w2)[:, None]+c1*w1[:, None]+c2*w2[:, None]
 # palpebre nascoste: niente occhio stampato sulla pelle quando sbatte le ciglia
@@ -207,23 +209,24 @@ CEN = np.array([0, 1.655, .012])
 def skull(dirv):
     h = tree.ray_cast(Vector(CEN+dirv*.3), Vector(-dirv)); return np.linalg.norm(np.array(h[0])-CEN) if h[0] else .1
 unit = lambda v: v/np.linalg.norm(v)
+vol = lambda u: .011*ss(-.35, .45, u)*(1-.30*u)          # i capelli si alzano dalla riga e dall'attaccatura
 def guide(side, a, lift, tip, n=26, root=None):
     """side -1 destra di lei (davanti alla spalla), +1 sinistra (dietro l'orecchio). a: 0 davanti .. 1 dietro"""
     part = np.array([.010, 1.735+.010*math.sin(a*3), .098-.165*a]); d0 = unit((part if root is None else root)-CEN)
     az = side*math.radians((52+a*128) if side < 0 else (100+a*80)); d1 = unit(np.array([math.sin(az), -.10, math.cos(az)])); pts = []
     for u in np.linspace(0, 1, 11):
         fw_ = (.62 if side < 0 else .50)*(1-a)**1.5; q = unit(d0*(1-u)+d1*u+np.array([side*.45*u*(1-u), .20*u*(1-u), fw_*u*(1-u)*1.6]))
-        r = skull(q); pts.append(CEN+q*(min(r, .088 if abs(q[0]) > .8 else .15)+lift*(.25+.75*math.sin(min(1, u*1.5)*math.pi/2))))
+        r = skull(q); pts.append(CEN+q*(min(r, .088 if abs(q[0]) > .8 else .15)+vol(u)+lift*(.25+.75*math.sin(min(1, u*1.5)*math.pi/2))))
     p = pts[-1].copy(); L = p[1]-tip; m_ = n-11
     front = side < 0 and a < .46
     for i in range(1, m_+1):
-        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.062-.052*(a/.46)-.012*u, y1, .075+.055*u-.11*a]) if front else np.array([p[0]*(.97 if side > 0 else .985), y1, -.085-.055*u*(1 if a > .15 else .8)])
+        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.062-.052*(a/.46)-.012*u, y1, .075+.055*u-.11*a]) if front else np.array([(max(p[0]*.985, .080-.17*a) if side > 0 else p[0]*.985), y1, -.085-.055*u*(1 if a > .15 else .8)])
         k = .16 if front else .20; p = np.array([p[0]+(tgt[0]-p[0])*k, y1, p[2]+(tgt[2]-p[2])*k]); p = rest(p, .011+lift*.8); p[1] = min(p[1], pts[-1][1]-.002) if u < .98 else p[1]; pts.append(p.copy())
     pts = np.array(pts)
     for _ in range(3): pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])/4
     for i in range(12):                              # la lisciatura accorcia: riporta i punti fuori dal cranio
         d = pts[i]-CEN; r = np.linalg.norm(d); q = d/r
-        if d[1] > -.03: pts[i] = CEN+q*max(r, min(skull(q), .088 if abs(q[0]) > .8 else .15)+max(.0022, lift*(.35+.65*min(1, i/4))))
+        if d[1] > -.03: pts[i] = CEN+q*max(r, min(skull(q), .088 if abs(q[0]) > .8 else .15)+vol(min(1, i/10))+max(.0022, lift*(.35+.65*min(1, i/4))))
     return pts
 V, UV, FC, NR = [], [], [], []
 def ribbon(path, w, u0, u1, twist=0):
@@ -257,13 +260,19 @@ for c in range(8):
     cut = .015+.10*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 26), rng.uniform(0, 1, 26))**1.5
     ed = np.minimum(np.arange(n), n-1-np.arange(n))/n; edge = ss(0, .10, ed)*.9+np.interp(np.arange(n), np.linspace(0, n, 40), rng.uniform(0, .5, 40))
     rad = 1-.045*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 30), rng.uniform(0, 1, 30))**1.4; al = ((vv > cut) & (vv < rad) & (edge+.35*(vv > .85) > .42)).astype(float); v = (.74+shade)*(.80+.20*ss(0, .5, vv))*(1-.25*ss(.9, 1, vv)); s = slice(c*n, (c+1)*n)
-    v = v**2*.05; tex[:, s, 0] = v*1.0; tex[:, s, 1] = v*.86; tex[:, s, 2] = v*.84; tex[:, s, 3] = al
+    v = v**2*.075; tex[:, s, 0] = v*1.0; tex[:, s, 1] = v*.86; tex[:, s, 2] = v*.84; tex[:, s, 3] = al
 hi = bpy.data.images.new('capelli', W, H, alpha=True); hi.pixels.foreach_set(np.clip(tex, 0, 1).ravel()); hi.pack()
 mt = bpy.data.materials.new('hair'); mt.use_nodes = True; nt = mt.node_tree; tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = hi; bs = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
 nt.links.new(tn.outputs['Color'], bs.inputs['Base Color']); nt.links.new(tn.outputs['Alpha'], bs.inputs['Alpha']); me.materials.append(mt)
 
 for n in ('Human.female_casualsuit01', 'Icosphere'):
     if n in O: bpy.data.objects.remove(O[n])
+# ---- ombre morbide ----
+from ombre import salva
+def dati(o):
+    m = o.data; m.calc_loop_triangles(); n = np.empty(len(m.vertices)*3); m.vertices.foreach_get('normal', n); return co(o), gl(n.reshape(-1, 3)), np.array([t.vertices for t in m.loop_triangles])
+hp_, hn_, ht_ = dati(hair); hn_ = np.array(NR); fp_, fn_, ft_ = dati(face); ok_ = (fp_[:, 1] > 1.455) & ((fp_[:, 1] > 1.54) | (np.abs(fp_[:, 0]) < .1)); ft_ = ft_[ok_[ft_].all(1)]; # il corpo originale sotto il collo non conta
+salva(OUT.replace('.glb', '_ombre.bin'), {k: (K[k+'_p'].astype(float), K[k+'_n'].astype(float), K[k+'_t'].astype(int)) for k in ('skin', 'dress', 'skirt', 'shoes')}, (fp_, fn_, ft_), (hp_, hn_, ht_))
 bpy.ops.object.select_all(action='DESELECT')
 for o in bpy.data.objects:
     if o.type == 'MESH':

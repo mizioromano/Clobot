@@ -1,4 +1,4 @@
-"""Costruisce il corpo in Blender: corpo umano MakeHuman (CC0), abito rosso, décolleté nere.
+"""Costruisce il corpo in Blender: corpo umano MakeHuman (CC0), tubino rosso, décolleté nere.
 Uso: python tools/corpo_blender.py mpfb.glb <cartella 'data' di mpfb2> corpo.npz     (serve: pip install bpy)
 La cartella data deve contenere 3dobjs, targets e rigs. Le misure dell'abito seguono tre immagini generate con IA.
 Il risultato va a volto_blender.py (pelle, capelli) e a build-assets.mjs (scheletro)."""
@@ -98,7 +98,7 @@ def dress_field(p):
     return np.minimum(f_neck, xa-ax)
 
 # ---- corpino: la pelle del busto lisciata, staccata di qualche millimetro e suddivisa in Blender ----
-YW, YH = 1.075, .555                                    # vita e orlo
+YW, YH = 1.075, .690                                    # vita e orlo
 Jx = JO['LeftArm']; arm_w = WT[:, [bi[s+n] for s in ('Left', 'Right') for n in ('Arm', 'ForeArm', 'Hand')]].sum(1)
 tors = (B[:, 1] > .98) & (B[:, 1] < 1.5) & (np.abs(B[:, 0]) < .27) & (arm_w < .97); qk = tors[quads].all(1)
 u, inv = np.unique(quads[qk], return_inverse=True); q2 = inv.reshape(-1, 4); p = B[u].copy(); n = N[u]
@@ -126,7 +126,7 @@ cp = gl(np.array([v.co for v in m2.vertices])); cw = np.zeros((len(cp), len(BN))
 for v in m2.vertices:
     for g in v.groups: cw[v.index, g.group] = g.weight
 ct = np.array([t.vertices for t in m2.loop_triangles])
-cp, cw, ct = clip(cp, cw, ct, dress_field(cp)); cp, cw, ct = clip(cp, cw, ct, cp[:, 1]-YW)
+cp, cw, ct = clip(cp, cw, ct, dress_field(cp));  cp, cw, ct = clip(cp, cw, ct, cp[:, 1]-YW+.022)
 
 # ---- gonna ----
 CZ = lambda y: np.interp(y, [.5, .9, 1.0, 1.08], [.0, .012, .012, .012])
@@ -134,26 +134,30 @@ NT, NR = 120, 22; th = np.linspace(0, 2*np.pi, NT, endpoint=False); dirs = np.co
 sel = B[(np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] < 1.12) & (B[:, 1] > .4)]
 def hull(pts, y):                                       # raggio del contorno convesso visto dall'asse
     d = pts[:, [0, 2]]-[0, CZ(y)]; h = (d @ dirs.T).max(0); c = np.cos(th[:, None]-th[None, :]); r = np.where(c > .2, h[None, :]/np.maximum(c, .2), 9).min(1); return r
-ring = cp[np.abs(cp[:, 1]-YW) < .012]; rw = hull(ring, YW)
 def sm(a, n=6):
     for _ in range(n): a = (np.roll(a, 1)+2*a+np.roll(a, -1))/4
     return a
+ring = cp[np.abs(cp[:, 1]-YW) < .012]; rw = hull(ring, YW)
+def vero(y):                                            # raggio effettivo del corpino, con le sue concavità
+    q = cp[np.abs(cp[:, 1]-y) < .006]; d = q[:, [0, 2]]-[0, CZ(y)]; a = np.arctan2(d[:, 0], d[:, 1]) % (2*np.pi); o = np.argsort(a); return sm(np.interp(th, a[o], np.hypot(*d.T)[o], period=2*np.pi), 3)
 SP, SW = [], []
 phase = .6*np.sin(2*th+.7)+.35*np.sin(3*th+2.1)
 LEV = np.linspace(YW, YH, NR); BH = np.array([hull(sel[np.abs(sel[:, 1]-y) < .016], y) for y in LEV])+.010
 for _ in range(3): BH[1:-1] = (BH[:-2]+2*BH[1:-1]+BH[2:])/4
-BH = np.array([sm(b, 5) for b in BH]); tt = np.linspace(0, 1, NR); BH[0] = rw; BH[-1] = np.maximum(BH[-1], rw+.150+.012*np.cos(2*th))
+BH = np.array([sm(b, 5) for b in BH]); tt = np.linspace(0, 1, NR); BH[0] = rw; BH[-1] = np.maximum(BH[-1], BH[-2]-.004)+.002; VR = [vero(max(y, YW-.014)) for y in LEV]
 for j in range(NT):                                     # tessuto teso fra vita, fianchi e orlo: involucro convesso del profilo
     st_ = [0]
     for i in range(1, NR):
         while len(st_) > 1 and (BH[st_[-1], j]-BH[st_[-2], j])*(tt[i]-tt[st_[-2]]) <= (BH[i, j]-BH[st_[-2], j])*(tt[st_[-1]]-tt[st_[-2]]): st_.pop()
         st_.append(i)
     BH[:, j] = np.interp(tt, tt[st_], BH[st_, j])
+for _ in range(6): BH[1:-1] = (BH[:-2]+2*BH[1:-1]+BH[2:])/4
 for i in range(NR):
-    t = i/(NR-1); y = YW+.010*(i == 0)-(YW-YH)*t
+    t = i/(NR-1); y = YW-(YW-YH)*t
     r = sm(BH[i], 3)
-    r = r+.020*t**1.25*(np.cos(10*th+phase)+.35*np.cos(17*th+2*phase+1)); r += .0012*(1-t)
-    yy = y+.007*t**2*np.cos(10*th+phase+.5); X = np.column_stack([dirs[:, 0]*r, yy, CZ(y)+dirs[:, 1]*r]); SP.append(X)
+    k_ = ss(.34, .0, t); r = r*(1-k_)+(VR[i]+.0026)*k_
+    r = r+.0022*t**2*np.cos(6*th+phase)
+    yy = y+.0*th; X = np.column_stack([dirs[:, 0]*r, yy, CZ(y)+dirs[:, 1]*r]); SP.append(X)
     w = np.zeros((NT, len(BN))); g = .92*ss(.08, .62, t); lf = ss(-.17, .17, X[:, 0]); w[:, bi['Hips']] = 1-g; w[:, bi['LeftUpLeg']] = g*lf; w[:, bi['RightUpLeg']] = g*(1-lf); SW.append(w)
 SP, SW = np.vstack(SP), np.vstack(SW)
 wk = KDTree(len(cp)); [wk.insert(a, i) for i, a in enumerate(cp)]; wk.balance()          # in vita segue il corpino
@@ -162,8 +166,8 @@ g = np.arange(NT*NR).reshape(NR, NT); a, b, c, d = g[:-1], np.roll(g[:-1], -1, 1
 ST = np.vstack([np.stack([a, d, c], -1).reshape(-1, 3), np.stack([a, c, b], -1).reshape(-1, 3)])
 
 # ---- culotte sotto la gonna, dello stesso rosso: sotto non resta pelle ----
-sh = (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .70) & (B[:, 1] < 1.05); qs = sh[quads].all(1); u, inv = np.unique(quads[qs], return_inverse=True); q3 = inv.reshape(-1, 4)
-hp, hw, ht = clip(B[u]+N[u]*.0035, WT[u], np.vstack([q3[:, [0, 1, 2]], q3[:, [0, 2, 3]]]), B[u][:, 1]-.755)
+sh = (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .76) & (B[:, 1] < 1.05); qs = sh[quads].all(1); u, inv = np.unique(quads[qs], return_inverse=True); q3 = inv.reshape(-1, 4)
+hp, hw, ht = clip(B[u]+N[u]*.0035, WT[u], np.vstack([q3[:, [0, 1, 2]], q3[:, [0, 2, 3]]]), B[u][:, 1]-.80)
 
 # ---- piede sul tacco ----
 A0, TJ = np.array(JO['LeftFoot']), np.array(JO['LeftToeBase']); PHI = math.radians(33)
@@ -209,10 +213,17 @@ for s in ('Left', 'Right'): WT[:, bi[s+'Foot']] += WT[:, bi[s+'ToeBase']]; WT[:,
 
 # ---- pelle: via ciò che è coperto da abito, culotte e scarpe ----
 m = flatB*[1, 1, 1]; m[:, 0] = np.abs(m[:, 0]); cov = (dress_field(B) > .014) & (B[:, 1] > .95) & (np.abs(B[:, 0]) < .3) & (B[:, 1] < 1.41) & (arm_w < .9)
-cov |= (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .775) & (B[:, 1] < 1.13) | (foot & (shoe_field(m) > .003) & (m[:, 1] < .08))
+cov |= (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .825) & (B[:, 1] < 1.13) | (foot & (shoe_field(m) > .003) & (m[:, 1] < .08))
 keep = ~cov[tri0].all(1); face = (B[tri0][:, :, 1] > 1.462).all(1) & ((B[tri0][:, :, 1] > 1.54) | (np.abs(B[tri0][:, :, 0]) < .085)).all(1)
 half = len(quads); mp = np.array([list(q.vertices) for q in hu.data.polygons if len(q.vertices) == 3]); have = set(map(tuple, np.sort(ids[mp], 1))); isin = np.array([tuple(sorted(t)) in have for t in tri0]); alt = np.array([tuple(sorted((q[0], q[1], q[3]))) in have and tuple(sorted((q[1], q[2], q[3]))) in have for q in quads])
 fq = face[:half] & face[half:] & (isin[:half] & isin[half:] | alt); print('quadrati del volto', fq.sum()); keep &= ~np.concatenate([fq, fq])           # la testa sta in head.glb
+def pieghe(p):                                          # stoffa tesa: piegoline che partono da vita e fianchi, più fitte ai lati
+    x, y, z = p.T; a = np.arctan2(x, z-.012); s = np.abs(np.sin(a)); u = y+.045*np.cos(a*2+.6)+.02*np.sin(3*a+1)
+    vita = np.exp(-((y-1.085)/.055)**2)*(.35+.65*s); anca = np.exp(-((y-.93)/.05)**2)*s**2*.7; seno = np.exp(-((y-1.235)/.03)**2)*np.clip(s-.35, 0, 1)*.8
+    onda = np.sin(u*2*np.pi/.031+1.3*np.sin(2*a))+.55*np.sin(u*2*np.pi/.0197+2*a)
+    return (vita+anca+seno)*onda*(.55+.45*np.sin(5*a+9*y))*.0013
+cp = cp+normals(cp, ct)*pieghe(cp)[:, None]; r_ = SP-np.column_stack([np.zeros(len(SP)), SP[:, 1], np.full(len(SP), .012)]); SP = SP+unit(r_*[1, 0, 1])*pieghe(SP)[:, None]
+orlo = np.clip(dress_field(cp), 0, .05)                  # distanza dal bordo, per le cuciture
 # ---- figura slanciata: tutto insieme, corpo, abito, scarpe e ossa ----
 B, cp, SP, hp, shoeP = [slancia(p, w, BN, JO) for p, w in ((B, WT), (cp, cw), (SP, SW*0), (hp, hw), (shoeP, shoeW))]; JO = ossa(JO, BN); GY = shoeP[:, 1].min()
 N = normals(B, tri0); pair, inv = np.unique(np.column_stack([tri0[keep].ravel(), triT[keep].ravel()]), axis=0, return_inverse=True)
@@ -223,7 +234,7 @@ def part(name, p, t, w, n=None, uv=None):
     out.update({name+'_p': p.astype('f4'), name+'_n': n.astype('f4'), name+'_t': t.astype('u4'), name+'_j': o.astype('u2'), name+'_w': ww.astype('f4')})
     if uv is not None: out[name+'_uv'] = uv.astype('f4')
     print(name, len(p), len(t))
-part('skin', sk['p'], sk['t'], sk['w'], sk['n'], sk['uv']); part('dress', cp, orient(cp, ct), cw); part('skirt', SP, orient(SP, ST), SW); part('shorts', hp, orient(hp, ht), hw); part('shoes', shoeP, shoeT, shoeW)
+out['dress_e'] = orlo.astype('f4'); part('skin', sk['p'], sk['t'], sk['w'], sk['n'], sk['uv']); part('dress', cp, orient(cp, ct), cw); part('skirt', SP, orient(SP, ST), SW); part('shorts', hp, orient(hp, ht), hw); part('shoes', shoeP, shoeT, shoeW)
 # corpo intero, per collo del volto, texture e appoggio dei capelli
 np.savez_compressed(OUT, bones=np.array(BN), joints=json.dumps(JO), ground=GY, base_p=B.astype('f4'), base_n=N.astype('f4'), base_w=WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'), full_t=tri0.astype('u4'), full_uv=T[triT].astype('f4'), **out)
 # stessi dati in un file semplice da leggere con Node

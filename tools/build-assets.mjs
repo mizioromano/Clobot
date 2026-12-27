@@ -8,7 +8,12 @@ import fs from 'fs';
 import {Vector3,Quaternion,Matrix4} from 'three';
 const [,,headSrc,bodySrc,corpoSrc,out]=process.argv;
 const raw=fs.readFileSync(corpoSrc),hl=raw.readUInt32LE(0),C=JSON.parse(raw.subarray(4,4+hl));
-const arr=k=>{const [t,s,o]=C.arrays[k],T={f4:Float32Array,u4:Uint32Array,u2:Uint16Array}[t],n=s.reduce((a,b)=>a*b,1),b=raw.subarray(4+hl+o,4+hl+o+n*T.BYTES_PER_ELEMENT);return new T(new Uint8Array(b).buffer)};
+const leggi=(raw,hl,C)=>k=>{const [t,s,o]=C.arrays[k],T={f4:Float32Array,u4:Uint32Array,u2:Uint16Array}[t],n=s.reduce((a,b)=>a*b,1),b=raw.subarray(4+hl+o,4+hl+o+n*T.BYTES_PER_ELEMENT);return new T(new Uint8Array(b).buffer)};
+const arr=leggi(raw,hl,C),raO=fs.readFileSync(headSrc.replace('.glb','_ombre.bin')),hO=raO.readUInt32LE(0),ombra=leggi(raO,hO,JSON.parse(raO.subarray(4,4+hO)));
+const u8=a=>Uint8Array.from(a,x=>Math.round(Math.min(1,Math.max(0,x))*255));
+// ombre morbide di un punto del volto o dei capelli, ritrovato dalla posizione
+function ombreDi(nome,pos){const P=ombra(nome+'_p'),A=ombra(nome),M=new Map(),key=(a,i)=>[0,1,2].map(k=>Math.round(a[i*3+k]*2e4)).join();for(let i=0;i<A.length;i++)M.set(key(P,i),A[i]);
+  const r=new Float32Array(pos.length/3);let miss=0;for(let i=0;i<r.length;i++){let v=M.get(key(pos,i));if(v===undefined){miss++;let b=9;for(let j=0;j<A.length;j++){const d=(P[j*3]-pos[i*3])**2+(P[j*3+1]-pos[i*3+1])**2+(P[j*3+2]-pos[i*3+2])**2;if(d<b){b=d;v=A[j]}}}r[i]=v}console.log('ombre',nome,'per vicinanza',miss);return r}
 const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);
 fs.mkdirSync(out,{recursive:true});
 
@@ -41,6 +46,9 @@ function filterPrimitive(doc,prim,keep){
       p.setAttribute('JOINTS_0',null).setAttribute('WEIGHTS_0',null);
       for(const t of p.listTargets()){t.setAttribute('NORMAL',null);t.setAttribute('TANGENT',null);
         const a=t.getAttribute('POSITION').getArray();for(let i=0;i<a.length;i++)if(Math.abs(a[i])<2e-5)a[i]=0;}
+      const ao=nome=>p.setAttribute('_AO',doc.createAccessor().setType('SCALAR').setNormalized(true).setArray(u8(ombreDi(nome,p.getAttribute('POSITION').getArray()))).setBuffer(root.listBuffers()[0]));
+      if(n.getName()==='hair')ao('hair');
+      if(n.getName()==='lashes'){const P=p.getAttribute('POSITION').getArray(),E=root.listNodes().find(x=>/high-poly|^eyes$/.test(x.getName())).getMesh().listPrimitives()[0].getAttribute('POSITION').getArray();let y=0;for(let i=1;i<E.length;i+=3)y+=E[i]*3/E.length;filterPrimitive(doc,p,i=>P[i*3+1]>y-.0045)}   // sotto poche ciglia
       if(n.getName()==='face'){const pos=p.getAttribute('POSITION').getArray();
         filterPrimitive(doc,p,i=>pos[i*3+1]>1.448&&(pos[i*3+1]>1.54||Math.abs(pos[i*3])<0.1));
         // pesi di testa, collo e petto presi dal corpo, così il collo si piega senza fessure
@@ -48,7 +56,7 @@ function filterPrimitive(doc,prim,keep){
         for(let i=0;i<bp.length/3;i++)if(bp[i*3+1]>1.44&&Math.abs(bp[i*3])<.12)near.push(i);
         for(let v=0;v<q.length/3;v++){if(q[v*3+1]>1.63){W[v*3]=1;continue}let b=0,bd=9;for(const i of near){const d=(bp[i*3]-q[v*3])**2+(bp[i*3+1]-q[v*3+1])**2+(bp[i*3+2]-q[v*3+2])**2;if(d<bd){bd=d;b=i}}
           const t=bw[b*3]+bw[b*3+1]+bw[b*3+2]||1;for(let k=0;k<3;k++)W[v*3+k]=t>.01?bw[b*3+k]/t:+(k===0)}
-        p.setAttribute('_COLLO',doc.createAccessor().setType('VEC3').setArray(W).setBuffer(root.listBuffers()[0]));}
+        p.setAttribute('_COLLO',doc.createAccessor().setType('VEC3').setArray(W).setBuffer(root.listBuffers()[0]));ao('face');}
     }
   }
   root.listSkins().forEach(s=>s.dispose());
@@ -63,7 +71,7 @@ function filterPrimitive(doc,prim,keep){
       for(const [cx,cy] of [[725,307],[299,725]])for(let y=cy-135;y<cy+135;y++)for(let x=cx-135;x<cx+135;x++){
         const r=Math.hypot(x-cx,y-cy);if(r>124)continue;const o=(y*1024+x)*4,e=3*(y*1024+x);
         const l=Math.min(1,(data[o]*.6+data[o+1]*.3+data[o+2]*.1)/70),limb=1-Math.max(0,(r-100)/24)*.75,pupil=r<41?0:Math.min(1,(r-41)/7);
-        const v=pupil*limb*(.45+.75*l),c=[92*v,50*v,28*v],ring=Math.max(0,1-Math.abs(r-106)/5);
+        const v=pupil*limb*(.45+.75*l),c=[66*v,34*v,19*v],ring=Math.max(0,1-Math.abs(r-106)/5);
         for(let k=0;k<3;k++){data[o+k]=Math.min(255,c[k]);em[e+k]=255*ring}
       }
       await sharp(em,{raw:{width:1024,height:1024,channels:3}}).resize(512,512).webp({quality:85}).toFile(out+'/iris.webp');
@@ -116,6 +124,8 @@ function filterPrimitive(doc,prim,keep){
   for(const m of ['skin','dress','skirt','shorts','shoes']){
     const pr=doc.createPrimitive().setIndices(acc(arr(m+'_t'),'SCALAR')).setAttribute('POSITION',acc(arr(m+'_p'),'VEC3')).setAttribute('NORMAL',acc(arr(m+'_n'),'VEC3')).setAttribute('JOINTS_0',acc(arr(m+'_j'),'VEC4')).setAttribute('WEIGHTS_0',acc(arr(m+'_w'),'VEC4')).setMaterial(doc.createMaterial(m));
     if(m==='skin'){const uv=arr('skin_uv');for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i];pr.setAttribute('TEXCOORD_0',acc(uv,'VEC2'))}
+    if(m!=='shorts')pr.setAttribute('_AO',acc(u8(ombra(m)),'SCALAR').setNormalized(true));
+    if(m==='dress')pr.setAttribute('_ORLO',acc(u8(arr('dress_e').map(x=>x/.05)),'SCALAR').setNormalized(true));
     root.listScenes()[0].addChild(doc.createNode(m).setMesh(doc.createMesh(m).addPrimitive(pr)).setSkin(skin));
   }
   for(const a of root.listAnimations())if(!['idle','walk','agree','headShake'].includes(a.getName()))a.dispose();
