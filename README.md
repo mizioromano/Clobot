@@ -1,0 +1,25 @@
+# clobot
+
+Androide in realtà aumentata per Quest 3: ascolta, ragiona con Claude e risponde a voce.
+
+Sito: https://mizioromano.github.io/clobot/
+
+## Come funziona
+
+- `src/avatar.js`: corpo, volto, espressioni, labiale, sguardo, camminata
+- `src/brain.js`: conversazione con Claude (Opus 5.6 di base) e memoria
+- `src/voice.js`: voce ElevenLabs, ascolto dal browser o da ElevenLabs Scribe
+- `src/main.js`: scena, realtà aumentata, interfaccia
+
+Dopo una modifica in `src/`: `npm install` e `npm run build`, che rigenera `app.js`.
+
+## Chiavi
+
+Il sito è pubblico e non contiene chiavi. Ognuno inserisce le proprie nelle impostazioni: restano nel browser del dispositivo e vanno solo ad Anthropic e a ElevenLabs. Non scriverle mai nel codice.
+Claude Opus 5.6 richiede che Anthropic conservi i dati per 30 giorni.
+
+## Modelli 3D
+
+- Volto e capelli: `mpfb.glb` dal progetto [TalkingHead](https://github.com/met4citizen/TalkingHead), creato con MPFB, licenza CC0, qui rimodellato.
+- Corpo e animazioni: X Bot di Adobe Mixamo, dagli esempi di [three.js](https://github.com/mrdoob/three.js), senza la testa originale. Valgono le condizioni d'uso di Mixamo.
+- Si rigenerano con `npm run assets -- mpfb.glb Xbot.glb assets`.

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Clo, androide in AR</title>
+<meta name="description" content="Un'androide in realtà aumentata per Quest 3 che ascolta, ragiona con Claude e risponde a voce.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%2314171d'/><circle cx='16' cy='16' r='8' fill='none' stroke='%2339c8ff' stroke-width='3'/><circle cx='16' cy='16' r='2.5' fill='%2339c8ff'/></svg>">
+<style>
+:root{--ink:#14171d;--soft:#4c5563;--glow:#0b8fc0;--panel:#f7f9fb;--line:#c5ced8}
+body[data-state=listening]{--glow:#0a8a70}body[data-state=thinking]{--glow:#7447d6}body[data-state=speaking]{--glow:#c4357a}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;font:17px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#aab4c0}
+body{background:linear-gradient(#c9d1da,#97a2b0 72%,#828e9d)}
+#scene{position:fixed;inset:0;touch-action:none;display:block}
+#hud{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom))}
+#hud>*{pointer-events:auto}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:30px;line-height:1;margin:0;font-weight:650;letter-spacing:-.02em}
+.state{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--ink);font-size:15px}
+.state i{width:11px;height:11px;border-radius:50%;background:var(--glow);box-shadow:0 0 0 4px color-mix(in srgb,var(--glow) 25%,transparent)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:52px;padding:0 20px;border-radius:14px;border:1px solid var(--line);background:var(--panel);font-weight:600;cursor:pointer}
+button:hover{background:#fff}button:disabled,button.main:disabled{background:#d3d9e0;color:#4c5563;border-color:#b6c0cb;cursor:default}
+button.main{background:var(--ink);color:#fff;border-color:var(--ink)}button.main:hover:not(:disabled){background:#2a303a}
+:focus-visible{outline:3px solid var(--glow);outline-offset:2px}
+.dock{width:min(560px,100%);margin:0 auto;display:grid;gap:10px}
+#caption{margin:0;min-height:1.45em;text-align:center;font-size:20px;font-weight:550;text-wrap:balance}#caption[data-who=tu]{font-style:italic;font-weight:400}
+#note{margin:0;padding:12px 16px;border-radius:14px;background:var(--panel);font-size:15px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#mic[aria-pressed=true]{border-color:var(--glow);box-shadow:inset 0 0 0 2px var(--glow)}
+#ask{display:grid;grid-template-columns:1fr auto;gap:10px}
+input:not([type=checkbox]),select,textarea{width:100%;min-height:52px;padding:10px 14px;border-radius:14px;border:1px solid #8894a3;background:#fff}
+#setup{width:100%}
+#load{height:4px;border-radius:2px;background:#ffffff70;overflow:hidden}#bar{height:100%;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .2s}
+.ready #load{display:none}body:not(.ready) .needs{display:none!important}
+#stop{display:none}[data-state=speaking] #stop,[data-state=thinking] #stop{display:block}
+#exit{display:none}.ar #exit{display:block}.ar #ar,.ar #open,.ar #setup{display:none}.ar .row{grid-template-columns:1fr}
+.ar #caption{padding:10px 14px;border-radius:14px;background:#f7f9fbdd}.ar #caption:empty{display:none}
+dialog{width:min(620px,calc(100% - 24px));max-height:calc(100% - 24px);border:0;border-radius:20px;padding:24px;background:var(--panel);color:var(--ink)}dialog::backdrop{background:#14171d99}
+dialog h2{margin:0 0 4px;font-size:24px}dialog h3{margin:26px 0 8px;font-size:18px}dialog p{margin:0 0 12px;color:var(--soft);font-size:15px}
+label{display:block;margin:12px 0 0;font-weight:600;font-size:15px}label>*:not([type=checkbox]){margin-top:5px;font-weight:400;font-size:17px}
+label.check{display:flex;gap:12px;align-items:center;min-height:44px}label.check input{width:24px;height:24px}
+.pick{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}
+.end{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
+a{color:#0a5f86}
+</style>
+</head>
+<body data-state="idle">
+<canvas id="scene" aria-label="Modello 3D dell'androide"></canvas>
+<div id="hud">
+  <header><div><h1 id="who">Clo</h1><div class="state" role="status"><i></i><span id="stateText">Pronta</span></div></div>
+    <button id="open">Impostazioni</button><button id="exit">Esci dall'AR</button></header>
+  <div class="dock">
+    <p id="caption" aria-live="polite"></p>
+    <p id="note" role="alert" hidden></p>
+    <div id="load"><div id="bar"></div></div>
+    <button id="stop">Interrompi</button>
+    <button id="setup" class="needs">Inserisci le chiavi per darle mente e voce</button>
+    <div class="row needs"><button id="ar" class="main" disabled>Portala nella stanza</button><button id="mic" aria-pressed="false"><span>Parla con lei</span></button></div>
+    <form id="ask" class="needs"><input id="text" autocomplete="off" placeholder="Oppure scrivile" aria-label="Scrivi un messaggio"><button>Invia</button></form>
+  </div>
+</div>
+<dialog id="settings" aria-labelledby="st"><form method="dialog">
+  <h2 id="st">Impostazioni</h2><p>Le chiavi restano salvate solo in questo browser e vengono inviate soltanto a Claude e a ElevenLabs.</p>
+  <h3>Mente</h3>
+  <label>Chiave API di Claude<input id="f_claudeKey" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+  <p>Si crea su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. Consuma credito API, separato dall'abbonamento Claude.</p>
+  <label>Modello<select id="f_model"><option value="claude-opus-5-6">Claude Opus 5.6, il più intelligente</option><option value="claude-sonnet-5-6">Claude Sonnet 5.6, metà costo</option><option value="claude-haiku-5-5">Claude Haiku 5.5, il più economico</option></select></label>
+  <h3>Voce</h3>
+  <label>Chiave API di ElevenLabs<input id="f_elevenKey" type="password" autocomplete="off"></label>
+  <p>Si crea su <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a>. Senza chiave parla con la voce del dispositivo, se c'è.</p>
+  <div class="pick"><label>Voce<select id="f_voiceId" disabled></select></label><button type="button" id="preview">Ascolta</button></div><p id="voiceNote" style="margin-top:6px">Inserisci la chiave per vedere le voci.</p>
+  <label>Tipo di voce<select id="f_voiceModel"><option value="eleven_v4_turbo">Veloce ed espressiva (v4 Turbo)</option><option value="eleven_v3_conversational">Molto espressiva (v3 Conversational)</option><option value="eleven_flash_v2_5">Più rapida (Flash v2.5)</option></select></label>
+  <h3>Carattere e aspetto</h3>
+  <label>Nome<input id="f_name" maxlength="24"></label>
+  <label>Come vuoi che sia<textarea id="f_style" rows="3" placeholder="Per esempio: più ironica, mi dà del tu, ama il jazz"></textarea></label>
+  <label>Lingua in cui le parli<select id="f_lang"><option value="it-IT">Italiano</option><option value="en-US">Inglese</option><option value="es-ES">Spagnolo</option><option value="fr-FR">Francese</option></select></label>
+  <label class="check"><input type="checkbox" id="f_hair">Capelli platino</label>
+  <label class="check"><input type="checkbox" id="f_subs">Sottotitoli in realtà aumentata</label>
+  <div class="end"><button value="salva" class="main">Salva</button><button value="annulla">Annulla</button><button type="button" id="forget">Cancella la memoria</button></div>
+</form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

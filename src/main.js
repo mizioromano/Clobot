@@ -1,0 +1,139 @@
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {Avatar,STATE_COLORS} from './avatar.js';
+import {Brain,Splitter,explain} from './brain.js';
+import {Voice,Ears,listVoices} from './voice.js';
+
+const $=id=>document.getElementById(id),CFG='clobot.config';
+const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-opus-5-6',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true},JSON.parse(localStorage.getItem(CFG)||'{}'));
+const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
+
+// ---------- scena ----------
+const renderer=new THREE.WebGLRenderer({canvas:$('scene'),antialias:true,alpha:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,.05,40);
+scene.environment=new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.75;
+const sun=new THREE.DirectionalLight(0xfff1e0,1.3);sun.position.set(1.5,3,2.5);scene.add(sun);
+const orbit=new OrbitControls(camera,renderer.domElement);orbit.enablePan=false;orbit.enableDamping=true;orbit.maxPolarAngle=1.62;
+function frame(){const w=innerWidth,h=innerHeight,tall=h>w;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
+  if(tall){camera.position.set(.2,1.5,3.1);orbit.target.set(0,1.08,0)}else{camera.position.set(.35,1.5,3);orbit.target.set(0,1.18,0)}
+  orbit.minDistance=.6;orbit.maxDistance=5;orbit.update();}
+frame();addEventListener('resize',()=>{if(!renderer.xr.isPresenting)frame()});
+
+const avatar=new Avatar(),voice=new Voice(cfg,avatar),ears=new Ears(cfg),brain=new Brain(cfg);
+
+// sottotitoli nello spazio, accanto a lei
+const subC=document.createElement('canvas');subC.width=1024;subC.height=320;const subT=new THREE.CanvasTexture(subC);subT.colorSpace=THREE.SRGBColorSpace;
+const sub=new THREE.Mesh(new THREE.PlaneGeometry(.8,.25),new THREE.MeshBasicMaterial({map:subT,transparent:true,depthWrite:false,toneMapped:false}));sub.visible=false;scene.add(sub);
+const STATE_TXT={idle:'In pausa',listening:'Ti ascolto',thinking:'Sto pensando',speaking:''};
+let line='';
+function drawSub(){
+  const g=subC.getContext('2d'),W=1024,H=320,col='#'+new THREE.Color(STATE_COLORS[state]).getHexString();g.clearRect(0,0,W,H);
+  g.font='600 42px system-ui,sans-serif';const rows=[];let r='';for(const w of line.split(' ')){if(g.measureText(r+w).width>W-110){rows.push(r);r=''}r+=w+' '}if(r.trim())rows.push(r);const show=rows.slice(-4);
+  const st=STATE_TXT[state],n=show.length+(st?1:0);if(!n){subT.needsUpdate=true;return}
+  const h=Math.min(H,n*56+48);g.fillStyle='rgba(12,15,20,.78)';g.beginPath();g.roundRect(8,8,W-16,h-16,34);g.fill();g.textBaseline='middle';let y=24+28;
+  if(st){g.fillStyle=col;g.beginPath();g.arc(56,y,10,0,7);g.fill();g.fillText(st,82,y);y+=56}
+  g.fillStyle='#f2f5f8';for(const s of show){g.fillText(s,50,y);y+=56}subT.needsUpdate=true;
+}
+
+// ---------- dialogo ----------
+let state='idle',talkOn=false,ready=false;
+function setState(s){state=s;avatar.setState(s);document.body.dataset.state=s;$('stateText').textContent={idle:talkOn?'In pausa':'Pronta',listening:'Ti ascolto',thinking:'Sto pensando',speaking:'Sto parlando'}[s];drawSub();}
+function caption(t,who='lei'){line=t;$('caption').textContent=t;$('caption').dataset.who=who;drawSub();}
+function note(t){$('note').textContent=t;$('note').hidden=!t;if(t&&renderer.xr.isPresenting)caption(t);}
+const afterTurn=()=>{if(talkOn&&ears.on){ears.resume();setState('listening')}else setState('idle')};
+let turn=0;
+async function hear(text){
+  if(!ready)return;const my=++turn;interrupt(false);voice.unlock();note('');ears.pause();caption(text,'tu');setState('thinking');
+  if(!cfg.claudeKey){for(const s of ['[sorride] Ti ho sentito.','Per risponderti davvero ho bisogno del mio cervello: apri le impostazioni e inserisci la chiave di Claude.'])voice.say(s);voice.finish();return}
+  const sp=new Splitter(s=>my===turn&&voice.say(s));
+  try{const r=await brain.ask(text,d=>my===turn&&sp.push(d));if(my!==turn||r===null)return;sp.end();voice.finish();}
+  catch(e){if(my!==turn)return;const m=explain(e);note(m);voice.say('[triste] '+m);voice.finish();}
+}
+function interrupt(back=true){brain.abort();voice.stop();if(back){turn++;afterTurn()}}
+voice.onStart=()=>{ears.pause();setState('speaking')};
+voice.onLine=t=>caption(t);
+voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn()},250);
+voice.onError=note;
+voice.onTag=t=>{if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
+async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
+function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
+function greet(){
+  voice.unlock();setTimeout(()=>avatar.gesture('saluta'),900);
+  for(const s of [`[sorride] Ciao, sono ${cfg.name}.`,cfg.claudeKey?'[seducente] Ti stavo aspettando. Di cosa parliamo?':'Il corpo è pronto. Per farmi pensare e parlare davvero, inserisci le chiavi nelle impostazioni.'])voice.say(s);voice.finish();
+}
+
+// ---------- realtà aumentata ----------
+const vp=new THREE.Vector3(),vd=new THREE.Vector3(),vh=new THREE.Vector3();
+const viewer=()=>renderer.xr.isPresenting?renderer.xr.getCamera():camera;
+function approach(d){viewer().getWorldPosition(vp);vd.copy(avatar.root.position).sub(vp).setY(0);if(vd.lengthSq()<.01)vd.set(0,0,-1);vd.normalize().multiplyScalar(d);if(renderer.xr.isPresenting)avatar.walkTo(vd.add(vp));}
+let placed=true,session=null;
+async function enterAR(){
+  try{
+    voice.unlock();
+    session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking','dom-overlay'],domOverlay:{root:$('hud')}});
+    placed=false;scene.background=null;avatar.root.visible=false;document.body.classList.add('ar');
+    session.addEventListener('end',()=>{session=null;document.body.classList.remove('ar');avatar.root.visible=true;avatar.u.uReveal.value=99;avatar.revealing=false;avatar.place(new THREE.Vector3(),0);sub.visible=false;reticle.visible=false;interrupt(false);turn++;toggleMic(false);setState('idle');frame()});
+    renderer.xr.setFoveation(.4);await renderer.xr.setSession(session);document.body.classList.toggle('overlay',!!session.domOverlayState);
+    if(!talkOn){talkOn=await ears.start();ears.pause();syncMic()}
+  }catch(e){document.body.classList.remove('ar');note('Non riesco ad avviare la realtà aumentata: '+e.message)}
+}
+const reticle=new THREE.Mesh(new THREE.RingGeometry(.09,.11,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x7fe3ff,transparent:true,opacity:.8,toneMapped:false}));reticle.visible=false;scene.add(reticle);
+const ray=new THREE.Raycaster(),floor=new THREE.Plane(new THREE.Vector3(0,1,0),0),body=new THREE.Box3(),pt=new THREE.Vector3(),mr=new THREE.Matrix4();
+function aim(c){
+  mr.extractRotation(c.matrixWorld);ray.ray.origin.setFromMatrixPosition(c.matrixWorld);ray.ray.direction.set(0,0,-1).applyMatrix4(mr);
+  body.min.copy(avatar.root.position).add(vd.set(-.3,.05,-.3));body.max.copy(avatar.root.position).add(vd.set(.3,1.85,.3));
+  if(ray.ray.intersectBox(body,pt))return 'lei';
+  return ray.ray.intersectPlane(floor,pt)&&pt.distanceTo(ray.ray.origin)<6?'pavimento':null;
+}
+const hands=[0,1].map(i=>{const c=renderer.xr.getController(i);scene.add(c);
+  c.addEventListener('connected',e=>c.userData.src=e.data);c.addEventListener('disconnected',()=>c.userData.src=null);
+  c.addEventListener('select',()=>{const h=aim(c);if(h==='lei'){if(state==='speaking'||state==='thinking')interrupt();else toggleMic()}else if(h==='pavimento')avatar.walkTo(pt)});return c});
+
+const clock=new THREE.Clock();let slow=0;
+renderer.setAnimationLoop(()=>{
+  const dt=clock.getDelta(),cam=viewer(),xr=renderer.xr.isPresenting;
+  if(!ready){renderer.render(scene,camera);return}
+  if(xr&&!placed){cam.getWorldPosition(vp);if(vp.y>.3||++slow>60){
+      cam.getWorldDirection(vd).setY(0);if(vd.lengthSq()<.01)vd.set(0,0,-1);vd.normalize();
+      avatar.place(new THREE.Vector3(vp.x+vd.x*1.7,0,vp.z+vd.z*1.7),Math.atan2(-vd.x,-vd.z));avatar.root.visible=true;avatar.reveal();placed=true;slow=0;setTimeout(greet,1900);}}
+  if(!xr)orbit.update();
+  avatar.update(dt,cam);avatar.headWorld(vh);vh.y+=.05;voice.spatial(vh,cam);
+  if(xr&&placed){
+    cam.getWorldPosition(vp);sub.visible=cfg.subs&&(line||state!=='speaking')&&!document.body.classList.contains('overlay');
+    vd.copy(vp).sub(avatar.root.position).setY(0).normalize();
+    sub.position.lerp(pt.copy(avatar.root.position).add(vh.set(vd.x*.32,.92,vd.z*.32)),1-Math.exp(-dt*6));sub.lookAt(vp);
+    reticle.visible=false;for(const c of hands)if(c.userData.src?.targetRayMode==='tracked-pointer'&&aim(c)==='pavimento'){reticle.position.copy(pt).setY(.006);reticle.visible=true}
+  }
+  renderer.render(scene,camera);
+});
+
+// ---------- interfaccia ----------
+$('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()=>toggleMic();
+$('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
+$('stop').onclick=()=>interrupt();
+const dlg=$('settings'),F=['name','style','claudeKey','model','elevenKey','voiceModel','lang'];
+$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;dlg.showModal();if(cfg.elevenKey)loadVoices()};
+let voices=[];
+async function loadVoices(){
+  const key=$('f_elevenKey').value.trim(),sel=$('f_voiceId');if(!key){$('voiceNote').textContent='Inserisci la chiave per vedere le voci.';return}
+  $('voiceNote').textContent='Carico le voci…';
+  try{voices=await listVoices(key);sel.replaceChildren(...voices.map(v=>new Option(v.name+(v.info?` (${v.info})`:''),v.id)));sel.value=voices.some(v=>v.id===cfg.voiceId)?cfg.voiceId:voices[0]?.id||'';sel.disabled=!voices.length;$('voiceNote').textContent=voices.length?`${voices.length} voci nel tuo account. In cima quelle femminili più calde.`:'Nessuna voce nel tuo account.';}
+  catch(e){$('voiceNote').textContent='Non riesco a leggere le voci: '+e.message}
+}
+$('f_elevenKey').onchange=loadVoices;let prev;$('preview').onclick=()=>{const v=voices.find(v=>v.id===$('f_voiceId').value);prev?.pause();if(v?.preview){prev=new Audio(v.preview);prev.play()}};
+$('forget').onclick=()=>{brain.forget();$('forget').textContent='Memoria cancellata'};
+dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;for(const k of F)cfg[k]=$('f_'+k).value.trim();cfg.name||='Clo';if($('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;save();voice.broken=false;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('')});
+function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(cfg.claudeKey&&cfg.elevenKey&&cfg.voiceId)}
+$('setup').onclick=()=>$('open').click();
+
+apply();setState('idle');syncMic();
+(async()=>{
+  try{await avatar.load('assets/',p=>$('bar').style.transform=`scaleX(${Math.min(1,p)})`)}catch(e){note('Non riesco a caricare il modello 3D: '+e.message);return}
+  scene.add(avatar.root);apply();ready=true;document.body.classList.add('ready');avatar.reveal();
+  const ok=await navigator.xr?.isSessionSupported('immersive-ar').catch(()=>false);$('ar').disabled=!ok;
+  if(!ok)note('Questo dispositivo non supporta la realtà aumentata nel browser. Qui puoi vederla e parlarle; aprila sul Quest 3 per averla nella stanza.');
+})();
+globalThis.clobot={avatar,voice,ears,brain,cfg,hear,renderer,get state(){return state}};

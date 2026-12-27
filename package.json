@@ -1,0 +1,11 @@
+{
+  "name": "clobot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2022 --outfile=app.js",
+    "assets": "node tools/build-assets.mjs"
+  },
+  "dependencies": {"@anthropic-ai/sdk": "^1.25.0", "three": "^0.188.0"},
+  "devDependencies": {"@gltf-transform/core": "^4.5.1", "@gltf-transform/extensions": "^4.5.1", "@gltf-transform/functions": "^4.5.1", "esbuild": "^0.28.2", "sharp": "^"}
+}
