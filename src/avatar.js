@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {Body,parseBody} from './body.js';
+import {Skirt} from './skirt.js';
 
 const {clamp,lerp,damp}=THREE.MathUtils;
 const X=new THREE.Vector3(1,0,0),Y=new THREE.Vector3(0,1,0),Z=new THREE.Vector3(0,0,1);
@@ -16,11 +17,13 @@ const EXPR={
   pensa:{browInnerUp:.2,browDownLeft:.28,mouthPressLeft:.3,mouthPressRight:.3,mouthLeft:.15},
   triste:{browInnerUp:.6,mouthFrownLeft:.4,mouthFrownRight:.4,eyeSquintLeft:.15,eyeSquintRight:.15},
 };
+const HEIGHT=.94;   // con i tacchi arriva a circa un metro e 74
 export const STATE_COLORS={idle:0x39c8ff,listening:0x2be8c0,thinking:0xa97bff,speaking:0xff7fb8};
 
 const GLSL_REVEAL=`if(vWorldY>uReveal)discard;`;
 const GLSL_EDGE=`totalEmissiveRadiance+=uGlow*3.*smoothstep(.05,0.,uReveal-vWorldY);`;
 
+const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.055*smoothstep(.5,.62,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
 export class Avatar{
   constructor(){
     this.root=new THREE.Group();
@@ -39,11 +42,11 @@ export class Avatar{
     this.root.add(body.scene);this.bones={};
     body.scene.traverse(o=>{
       if(o.isBone)this.bones[o.name.replace('mixamorig','')]=o;
-      if(o.isMesh){o.frustumCulled=false;const joints=o.material.name==='joints';o.material=joints?this.jointMat():this.shellMat(o);}
+      if(o.isMesh)o.frustumCulled=false;
     });
     this.root.updateMatrixWorld(true);
-    // il volto umano prende il posto della testa dell'androide
-    const h=head.scene;h.position.set(0,.012,-.046);this.root.add(h);h.updateMatrixWorld(true);
+    // volto, occhi e capelli poggiano sul corpo, che i tacchi alzano di lift
+    const h=head.scene;h.position.set(0,body.scene.userData.lift||0,0);this.root.add(h);h.updateMatrixWorld(true);
     this.faceMeshes=[];
     h.traverse(o=>{
       if(!o.isMesh)return;o.frustumCulled=false;
@@ -55,10 +58,13 @@ export class Avatar{
       else if(o.name==='hair'){o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,roughness:.52,metalness:0,envMapIntensity:.4,side:2,alphaTest:.45}));this.hair=o;}
       else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xc9c0ba,roughness:.4,envMapIntensity:.6}));
     });
+    const face=this.faceMeshes.find(o=>o.name==='face'),w=face.geometry.attributes._collo;this.faceMeshes[this.faceMeshes.indexOf(face)]=this.skinTo(face,i=>[w.getX(i),w.getY(i),w.getZ(i)]);
     if(this.hair)this.hair=this.skinHair(this.hair);
+    body.scene.traverse(o=>{if(o.isMesh)o.material=o.name==='skin'?this.faceMat(face.material.map):o.name==='shoes'?this.shoeMat():this.dressMat(o.name)});
     this.bones.Head.attach(h);
-    this.addCore();
-    this.body=new Body(this.root,this.bones);
+    this.root.scale.setScalar(HEIGHT);this.root.updateMatrixWorld(true);
+    this.skirt=new Skirt(body.scene.getObjectByName('skirt'),this.bones,this.root,120,22);
+    this.body=new Body(this.root,this.bones,body.scene.userData.lift);
     // animazioni
     this.mixer=new THREE.AnimationMixer(body.scene);const clip=n=>body.animations.find(a=>a.name===n);
     this.idle=this.mixer.clipAction(clip('idle'));this.walk=this.mixer.clipAction(clip('walk'));
@@ -71,65 +77,48 @@ export class Avatar{
     return this;
   }
   // Aggiunge a ogni materiale l'effetto di comparsa e, se serve, codice proprio
-  patch(mat,{frag='',emis='',pre='',rough=''}={}){
+  patch(mat,{frag='',emis='',pre='',rough='',vert=''}={}){
     mat.onBeforeCompile=s=>{
       Object.assign(s.uniforms,this.u);
       s.vertexShader='varying vec3 vRest;varying float vWorldY;\n'+s.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvRest=position;')
-        .replace('#include <project_vertex>','#include <project_vertex>\nvWorldY=(modelMatrix*vec4(transformed,1.)).y;');
+        .replace('#include <project_vertex>','#include <project_vertex>\nvWorldY=(modelMatrix*vec4(transformed,1.)).y;'+vert);
       s.fragmentShader='varying vec3 vRest;varying float vWorldY;uniform vec3 uGlow;uniform float uLevel,uTime,uReveal;\n'+pre+s.fragmentShader
         .replace('#include <map_fragment>','#include <map_fragment>\n'+GLSL_REVEAL+frag)
         .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n'+rough)
         .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+emis+GLSL_EDGE);
     };
-    mat.customProgramCacheKey=()=>pre+frag+emis+rough;
+    mat.customProgramCacheKey=()=>pre+frag+emis+rough+vert;
     return mat;
   }
   // I capelli seguono la testa in alto e il busto dove poggiano sulle spalle
   skinHair(o){
-    const B=this.bones,bones=[B.Head,B.Neck,B.Spine2],g=o.geometry,P=g.attributes.position,n=P.count,I=new Uint16Array(n*4),W=new Float32Array(n*4);
-    for(let i=0;i<n;i++){const y=P.getY(i),h=THREE.MathUtils.smoothstep(y,1.47,1.6),c=1-THREE.MathUtils.smoothstep(y,1.38,1.5);I.set([0,1,2,0],i*4);W.set([h,Math.max(0,1-h-c),c,0],i*4);const s=W[i*4]+W[i*4+1]+W[i*4+2];for(let k=0;k<3;k++)W[i*4+k]/=s}
+    const P=o.geometry.attributes.position,S=THREE.MathUtils.smoothstep;
+    return this.skinTo(o,i=>{const y=P.getY(i),h=S(y,1.47,1.6),c=1-S(y,1.38,1.5);return [h,Math.max(0,1-h-c),c]});
+  }
+  // Lega una mesh a testa, collo e petto con i pesi dati
+  skinTo(o,weights){
+    const B=this.bones,g=o.geometry,n=g.attributes.position.count,I=new Uint16Array(n*4),W=new Float32Array(n*4);
+    for(let i=0;i<n;i++){const w=weights(i),s=w[0]+w[1]+w[2];I.set([0,1,2,0],i*4);for(let k=0;k<3;k++)W[i*4+k]=w[k]/s}
     g.setAttribute('skinIndex',new THREE.BufferAttribute(I,4));g.setAttribute('skinWeight',new THREE.BufferAttribute(W,4));
-    const m=new THREE.SkinnedMesh(g,o.material);m.name='hair';m.frustumCulled=false;m.position.setFromMatrixPosition(o.matrixWorld);m.quaternion.setFromRotationMatrix(o.matrixWorld);
-    o.removeFromParent();this.root.add(m);m.updateMatrixWorld(true);m.bind(new THREE.Skeleton(bones),m.matrixWorld);return m;
+    const m=new THREE.SkinnedMesh(g,o.material);m.name=o.name;m.frustumCulled=false;m.position.setFromMatrixPosition(o.matrixWorld);m.quaternion.setFromRotationMatrix(o.matrixWorld);
+    if(o.morphTargetDictionary){m.morphTargetDictionary=o.morphTargetDictionary;m.morphTargetInfluences=o.morphTargetInfluences}
+    o.removeFromParent();this.root.add(m);m.updateMatrixWorld(true);m.bind(new THREE.Skeleton([B.Head,B.Neck,B.Spine2]),m.matrixWorld);return m;
   }
-  shellMat(o){
-    // busto e bacino rosso scuro, arti perlati
-    const g=o.geometry,J=g.attributes.skinIndex,W=g.attributes.skinWeight,c=new Float32Array(J.count*3),red=o.skeleton.bones.map(b=>/Spine|Hips|Shoulder|Neck/.test(b.name)),A=new THREE.Color(0x4d0309),L=new THREE.Color(0xe6eaf0);
-    for(let i=0;i<J.count;i++){let w=0;for(let k=0;k<4;k++)if(red[J.getComponent(i,k)])w+=W.getComponent(i,k);const q=w>.5?A:L;c.set([q.r,q.g,q.b],i*3)}
-    g.setAttribute('color',new THREE.BufferAttribute(c,3));
-    return this.patch(new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.24,metalness:.08,envMapIntensity:1.1}),{
-      emis:`{float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);totalEmissiveRadiance+=uGlow*f*.12;}`});
-  }
-  jointMat(){
-    return this.patch(new THREE.MeshStandardMaterial({color:0x14171d,roughness:.33,metalness:.85,envMapIntensity:1.2}),{
-      emis:`{float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),2.5);totalEmissiveRadiance+=uGlow*f*(.35+.5*uLevel);}`});
-  }
+  // Cosce e spalle, nella profondità, stanno un po' più indietro: così non bucano l'abito quando si muove
+  // Pelle di volto e corpo: stessa texture, stesso materiale, così il collo non ha giunture
   faceMat(map){
-    // pelle fino alla mandibola, sotto il collo meccanico ad anelli
-    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.5,metalness:0,envMapIntensity:.8}),{
-      frag:`float nd=vRest.y+vRest.z*.28-1.577;float nk=smoothstep(.0008,-.0008,nd);
-        diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.014,.02),nk);`,
-      rough:`roughnessFactor=mix(roughnessFactor,.35,nk);metalnessFactor=.85*nk;`,
-      emis:`{float ln=smoothstep(.0018,.0005,abs(nd+.002));
-        float ring=nk*smoothstep(.0014,.0005,abs(fract((vRest.y+vRest.z*.28)/.022)*.022-.011));
-        float f=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);
-        totalEmissiveRadiance+=uGlow*(ln*(.9+1.6*uLevel)+ring*(.35+.9*uLevel)+nk*f*.16);}`});
+    return this.patch(new THREE.MeshStandardMaterial({map,roughness:.5,metalness:0,envMapIntensity:.8}),{vert:UNDER_DRESS,
+      frag:`diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));`});
   }
-  addCore(){
-    // nucleo luminoso sul petto e vita snella che chiude il busto
-    const g=new THREE.Group(),glow=this.patch(new THREE.MeshStandardMaterial({color:0x000000}),{emis:'totalEmissiveRadiance+=uGlow*(1.+2.*uLevel+.15*sin(uTime*2.));'});
-    const dark=this.jointMat();
-    const ring=new THREE.Mesh(new THREE.TorusGeometry(.021,.0028,10,48),glow),rim=new THREE.Mesh(new THREE.TorusGeometry(.028,.004,10,48),dark),dot=new THREE.Mesh(new THREE.CircleGeometry(.009,24),glow);
-    const back=new THREE.Mesh(new THREE.CircleGeometry(.027,40),dark);back.position.z=.001;dot.position.z=.003;g.add(ring,rim,dot,back);g.position.set(0,1.375,.2);
-    // appoggia il nucleo sulla superficie del busto
-    this.root.updateMatrixWorld(true);const meshes=[];this.root.traverse(o=>{if(o.isSkinnedMesh)meshes.push(o)});
-    const hit=new THREE.Raycaster(new THREE.Vector3(0,1.36,1),new THREE.Vector3(0,0,-1)).intersectObjects(meshes,false)[0];
-    if(hit){g.position.copy(hit.point);g.position.z+=.001;g.lookAt(v1.copy(hit.point).add(hit.normal))}
-    this.root.add(g);this.bones.Spine2.attach(g);
-    const w=new THREE.Mesh(new THREE.CylinderGeometry(.078,.082,.12,40,1),dark);w.scale.z=.8;w.position.set(0,1.19,.012);this.root.add(w);this.bones.Spine1.attach(w);
+  dressMat(part){const under=part==='shorts';
+    // cuciture in vita e lungo il corpino, interno della gonna più scuro
+    return this.patch(new THREE.MeshStandardMaterial({color:0x8e0614,roughness:.82,metalness:0,envMapIntensity:.7,side:under?0:2}),{vert:under?UNDER_DRESS:'',
+      frag:under?'':`{float ax=abs(vRest.x),y=vRest.y,l=smoothstep(.0022,.0006,abs(y-1.0735));
+        float px=.064+.046*smoothstep(1.17,1.33,y);l=max(l,smoothstep(.0018,.0005,abs(ax-px))*step(1.0735,y)*smoothstep(1.345,1.335,y));
+        ${part==='skirt'?'':'diffuseColor.rgb*=1.-.55*l;'}if(!gl_FrontFacing)diffuseColor.rgb*=${part==='skirt'?'.35':'.7'};}`});
   }
+  shoeMat(){return this.patch(new THREE.MeshStandardMaterial({color:0x0a0a0c,roughness:.34,metalness:0,envMapIntensity:1,side:2}));}
   setState(s){this.state=s;this.glowTarget.set(STATE_COLORS[s]??STATE_COLORS.idle);}
   setExpression(n,sec=5){if(EXPR[n]){this.expr=n;this.exprUntil=this.t+sec;}}
   gesture(n){
@@ -173,7 +162,7 @@ export class Avatar{
     this.walkW=damp(this.walkW,ww,6,dt);this.walk.setEffectiveWeight(this.walkW);this.idle.setEffectiveWeight(1-this.walkW);
     this.mixer.update(dt);this.root.updateMatrixWorld(true);
     // da ferma tiene le gambe più vicine
-    {const k=.085*(1-this.walkW);for(const [n,s] of [['Left',-1],['Right',1]]){this.rotChar(B[n+'UpLeg'],new THREE.Quaternion().setFromAxisAngle(Z,s*k));this.rotChar(B[n+'Foot'],new THREE.Quaternion().setFromAxisAngle(Z,-s*k));}}
+    {const k=.12*(1-this.walkW);for(const [n,s] of [['Left',-1],['Right',1]]){this.rotChar(B[n+'UpLeg'],new THREE.Quaternion().setFromAxisAngle(Z,s*k));this.rotChar(B[n+'Foot'],new THREE.Quaternion().setFromAxisAngle(Z,-s*k));}}
     // gesti delle braccia
     const speaking=this.state==='speaking';this.talk=damp(this.talk,speaking&&this.waveT<0?1:0,2.5,dt);
     if(this.talk>.01){const k=this.talk*(1-this.walkW);
@@ -197,6 +186,7 @@ export class Avatar{
     const e=new THREE.Euler(0,0,0,'YXZ'),qq=new THREE.Quaternion();
     e.set(-this.lookPitch*.35,this.lookYaw*.4,tilt*.4,'YXZ');this.rotChar(B.Neck,qq.setFromEuler(e).premultiply(D).multiply(Di));
     e.set(-this.lookPitch*.65+nod,this.lookYaw*.6,tilt*.6,'YXZ');this.rotChar(B.Head,qq.setFromEuler(e).premultiply(D).multiply(Di));
+    this.skirt.update(dt);
     this.face(dt,(gy-this.lookYaw)*(1-hw*.6),(gp-this.lookPitch)*(1-hw*.6),level);
   }
   face(dt,ey,ep,level){

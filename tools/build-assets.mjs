@@ -1,11 +1,14 @@
-// Prepara i modelli 3D: volto umano (MPFB, CC0) + corpo androide (X Bot, Mixamo).
-// Uso: node tools/build-assets.mjs <volto.glb, da volto_blender.py> <Xbot.glb> <cartella-uscita>
+// Prepara i modelli 3D: volto e corpo umani (MakeHuman/MPFB, CC0) sullo scheletro animato di X Bot (Mixamo).
+// Uso: node tools/build-assets.mjs <volto.glb, da volto_blender.py> <Xbot.glb> <corpo.bin, da corpo_blender.py> <cartella-uscita>
 import {NodeIO} from '@gltf-transform/core';
 import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
 import {prune,dedup,sparse} from '@gltf-transform/functions';
 import sharp from 'sharp';
 import fs from 'fs';
-const [,,headSrc,bodySrc,out]=process.argv;
+import {Vector3,Quaternion,Matrix4} from 'three';
+const [,,headSrc,bodySrc,corpoSrc,out]=process.argv;
+const raw=fs.readFileSync(corpoSrc),hl=raw.readUInt32LE(0),C=JSON.parse(raw.subarray(4,4+hl));
+const arr=k=>{const [t,s,o]=C.arrays[k],T={f4:Float32Array,u4:Uint32Array,u2:Uint16Array}[t],n=s.reduce((a,b)=>a*b,1),b=raw.subarray(4+hl+o,4+hl+o+n*T.BYTES_PER_ELEMENT);return new T(new Uint8Array(b).buffer)};
 const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);
 fs.mkdirSync(out,{recursive:true});
 
@@ -39,7 +42,13 @@ function filterPrimitive(doc,prim,keep){
       for(const t of p.listTargets()){t.setAttribute('NORMAL',null);t.setAttribute('TANGENT',null);
         const a=t.getAttribute('POSITION').getArray();for(let i=0;i<a.length;i++)if(Math.abs(a[i])<2e-5)a[i]=0;}
       if(n.getName()==='face'){const pos=p.getAttribute('POSITION').getArray();
-        filterPrimitive(doc,p,i=>pos[i*3+1]>1.462&&(pos[i*3+1]>1.54||Math.abs(pos[i*3])<0.085));}
+        filterPrimitive(doc,p,i=>pos[i*3+1]>1.448&&(pos[i*3+1]>1.54||Math.abs(pos[i*3])<0.1));
+        // pesi di testa, collo e petto presi dal corpo, così il collo si piega senza fessure
+        const bp=arr('base_p'),bw=arr('base_w'),q=p.getAttribute('POSITION').getArray(),W=new Float32Array(q.length),near=[];
+        for(let i=0;i<bp.length/3;i++)if(bp[i*3+1]>1.44&&Math.abs(bp[i*3])<.12)near.push(i);
+        for(let v=0;v<q.length/3;v++){if(q[v*3+1]>1.63){W[v*3]=1;continue}let b=0,bd=9;for(const i of near){const d=(bp[i*3]-q[v*3])**2+(bp[i*3+1]-q[v*3+1])**2+(bp[i*3+2]-q[v*3+2])**2;if(d<bd){bd=d;b=i}}
+          const t=bw[b*3]+bw[b*3+1]+bw[b*3+2]||1;for(let k=0;k<3;k++)W[v*3+k]=t>.01?bw[b*3+k]/t:+(k===0)}
+        p.setAttribute('_COLLO',doc.createAccessor().setType('VEC3').setArray(W).setBuffer(root.listBuffers()[0]));}
     }
   }
   root.listSkins().forEach(s=>s.dispose());
@@ -71,18 +80,51 @@ function filterPrimitive(doc,prim,keep){
 // ---------- corpo ----------
 {
   const doc=await io.read(bodySrc),root=doc.getRoot();
-  const joints=root.listSkins()[0].listJoints().map(j=>j.getName());
-  const headJ=new Set(joints.map((n,i)=>/:(Neck|Head|HeadTop_End|LeftEye|RightEye)$/.test(n)?i:-1));
-  for(const m of root.listMeshes())for(const p of m.listPrimitives()){
-    const j=p.getAttribute('JOINTS_0').getArray(),w=p.getAttribute('WEIGHTS_0').getArray();
-    filterPrimitive(doc,p,i=>{let s=0,t=0;for(let k=0;k<4;k++){t+=w[i*4+k];if(headJ.has(j[i*4+k]))s+=w[i*4+k]}return s<t*.5});
-    p.getMaterial().setName(/Joint/i.test(p.getMaterial().getName())?'joints':'shell');
+  // Scheletro: stesse ossa e stessi assi di X Bot, così le animazioni restano valide, ma con le misure del corpo umano.
+  const nodes=new Map(root.listNodes().map(n=>[n.getName().replace('mixamorig:',''),n])),J=C.joints,V=a=>new Vector3(...a);
+  const rest=n=>{const p=new Vector3(),q=new Quaternion(),s=new Vector3();new Matrix4().fromArray(n.getWorldMatrix()).decompose(p,q,s);return {p,q,s}};
+  const R0=new Map([...nodes].map(([k,n])=>[k,rest(n)])),par=k=>nodes.get(k).getParentNode()?.getName().replace('mixamorig:','');
+  const between=(a,b)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
+  const frame=(d,n)=>{const x=d.clone().normalize(),z=n.clone().addScaledVector(x,-n.dot(x)).normalize();return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,new Vector3().crossVectors(z,x),z))};
+  // rotazione che porta ogni osso dalla posa a T dello scheletro alla posa in cui è modellato il corpo
+  const A=new Map(),I=new Quaternion(),dir0=(a,b)=>R0.get(b).p.clone().sub(R0.get(a).p),dir1=(a,b)=>V(J[b]).sub(V(J[a]));
+  for(const k of nodes.keys())A.set(k,I);
+  for(const S of ['Left','Right']){
+    const chain=(k,c,up)=>{const q=between(dir0(k,c).applyQuaternion(up),dir1(k,c)).multiply(up);A.set(k,q);return q};
+    const ar=chain(S+'Arm',S+'ForeArm',I),fo=chain(S+'ForeArm',S+'Hand',ar),H=S+'Hand',sg=S==='Left'?1:-1;
+    const palm=(f)=>new Vector3().crossVectors(f(H,H+'Middle1'),f(H+'Pinky1',H+'Index1')).multiplyScalar(sg);
+    const ha=frame(dir1(H,H+'Middle1'),palm(dir1)).multiply(frame(dir0(H,H+'Middle1'),palm(dir0)).invert());
+    const full=frame(dir1(S+'ForeArm',H),palm(dir1)).multiply(frame(dir0(S+'ForeArm',H),palm(dir0)).invert());
+    A.set(S+'ForeArm',fo.clone().slerp(full,.5));A.set(H,ha);
+    for(const f of ['Thumb','Index','Middle','Ring','Pinky']){let q=ha;for(const i of [1,2])q=chain(H+f+i,H+f+(i+1),q);A.set(H+f+3,q);if(nodes.has(H+f+4))A.set(H+f+4,q)}
+    chain(S+'Leg',S+'Foot',chain(S+'UpLeg',S+'Leg',I));
+  }
+  // posizioni a riposo dalla catena, poi tutto si alza finché la suola tocca terra
+  const at=new Map(),order=[];const walk=n=>{const k=n.getName().replace('mixamorig:','');if(n.getName().startsWith('mixamorig'))order.push(k);n.listChildren().forEach(walk)};root.listScenes()[0].listChildren().forEach(walk);
+  for(const k of order){const u=par(k);if(k==='Hips'){at.set(k,V(J.Hips));continue}
+    const d=J[k]&&J[u]?dir1(u,k).applyQuaternion(A.get(u).clone().invert()):dir0(u,k).multiplyScalar(.9);at.set(k,at.get(u).clone().add(d))}
+  const lift=J.LeftFoot[1]-C.ground-at.get('LeftFoot').y;root.listScenes()[0].setExtras({lift});for(const v of at.values())v.y+=lift;
+  const hips0=nodes.get('Hips').getTranslation();
+  for(const k of order){const u=par(k),P=R0.get(u),o=u&&at.has(u)?at.get(u):P.p;nodes.get(k).setTranslation(at.get(k).clone().sub(o).applyQuaternion(P.q.clone().invert()).divide(P.s).toArray())}
+  const hips1=nodes.get('Hips').getTranslation();
+  // via il corpo robotico, dentro quello umano
+  const buf=root.listBuffers()[0],acc=(a,t)=>doc.createAccessor().setType(t).setArray(a).setBuffer(buf);
+  root.listNodes().forEach(n=>{if(n.getMesh())n.dispose()});root.listSkins().forEach(s=>s.dispose());root.listMeshes().forEach(m=>m.dispose());root.listMaterials().forEach(m=>m.dispose());
+  const skin=doc.createSkin('corpo'),ib=new Float32Array(C.bones.length*16);
+  C.bones.forEach((k,i)=>{skin.addJoint(nodes.get(k));const r=R0.get(k);new Matrix4().compose(V(J[k]),A.get(k).clone().multiply(r.q),r.s).invert().toArray(ib,i*16)});
+  skin.setInverseBindMatrices(acc(ib,'MAT4'));
+  for(const m of ['skin','dress','skirt','shorts','shoes']){
+    const pr=doc.createPrimitive().setIndices(acc(arr(m+'_t'),'SCALAR')).setAttribute('POSITION',acc(arr(m+'_p'),'VEC3')).setAttribute('NORMAL',acc(arr(m+'_n'),'VEC3')).setAttribute('JOINTS_0',acc(arr(m+'_j'),'VEC4')).setAttribute('WEIGHTS_0',acc(arr(m+'_w'),'VEC4')).setMaterial(doc.createMaterial(m));
+    if(m==='skin'){const uv=arr('skin_uv');for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i];pr.setAttribute('TEXCOORD_0',acc(uv,'VEC2'))}
+    root.listScenes()[0].addChild(doc.createNode(m).setMesh(doc.createMesh(m).addPrimitive(pr)).setSkin(skin));
   }
   for(const a of root.listAnimations())if(!['idle','walk','agree','headShake'].includes(a.getName()))a.dispose();
   // Le scale animate del file originale fanno sparire alcune ossa: restano solo rotazioni e bacino
   for(const a of root.listAnimations())for(const c of a.listChannels()){const p=c.getTargetPath();
     if(p==='scale'||(p==='translation'&&!/Hips/.test(c.getTargetNode().getName())))c.dispose();}
-  await doc.transform(prune(),dedup());
+  // il bacino animato si muove attorno alla nuova altezza
+  for(const a of root.listAnimations())for(const c of a.listChannels())if(c.getTargetPath()==='translation'){const o=c.getSampler().getOutput(),v=o.getArray().slice();for(let i=0;i<v.length;i++)v[i]+=hips1[i%3]-hips0[i%3];o.setArray(v)}
+  await doc.transform(prune({keepLeaves:true,keepAttributes:true}),dedup());
   await io.write(out+'/body.glb',doc);
 }
 for(const f of fs.readdirSync(out))console.log(f,fs.statSync(out+'/'+f).size);

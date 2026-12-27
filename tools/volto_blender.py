@@ -1,5 +1,5 @@
 """Rimodella il volto in Blender: lineamenti (target MakeHuman CC0 e punti presi da un'immagine frontale), pelle, capelli lunghi neri.
-Uso: python tools/volto_blender.py mpfb.glb <cartella 'data' di mpfb2> frontale.png assets/body.glb uscita.glb     (serve: pip install bpy)
+Uso: python tools/volto_blender.py mpfb.glb <cartella 'data' di mpfb2> frontale.png corpo.npz uscita.glb     (serve: pip install bpy)
 frontale.png: immagine 1408x1760 generata con IA; i punti in LM si riferiscono a quella."""
 import bpy, sys, gzip, math, random
 import numpy as np
@@ -128,6 +128,14 @@ for t in face.data.loop_triangles:
     e = np.linalg.inv(M2) @ np.stack([X.ravel()+.5-q[0, 0], Y.ravel()+.5-q[0, 1]]); w = np.stack([1-e.sum(0), e[0], e[1]]).T
     inn = (w > -.001).all(1); k = (w > -.12).all(1); yy, xx = Y.ravel()[k], X.ravel()[k]; ok = inn[k] | ~has[yy, xx]
     yy, xx, ww = yy[ok], xx[ok], w[k][ok]; pos[yy, xx] = ww @ v; nor[yy, xx] = ww @ VN[vi]; has[yy, xx] = True
+K = np.load(BODY, allow_pickle=False); bp, bn, fu = K['base_p'], K['base_n'], K['full_uv']*S      # stesso atlante per tutto il corpo
+for vi, q in zip(K['full_t'], fu):
+    v = bp[vi]
+    if v[:, 1].max() > 1.5 and np.abs(v[:, 0]).max() < .11: continue
+    lo = np.floor(q.min(0)-2).astype(int).clip(0, S-1); hi = np.ceil(q.max(0)+2).astype(int).clip(0, S-1); M2 = np.column_stack([q[1]-q[0], q[2]-q[0]])
+    if abs(np.linalg.det(M2)) < 1e-9 or (hi-lo).max() > 400: continue
+    X, Y = np.meshgrid(np.arange(lo[0], hi[0]+1), np.arange(lo[1], hi[1]+1)); e = np.linalg.inv(M2) @ np.stack([X.ravel()+.5-q[0, 0], Y.ravel()+.5-q[0, 1]]); w = np.stack([1-e.sum(0), e[0], e[1]]).T
+    k = (w > -.15).all(1); yy, xx = Y.ravel()[k], X.ravel()[k]; ok = ~has[yy, xx] | (w[k] > -.001).all(1) & (pos[yy, xx, 1] < 1.46); yy, xx, ww = yy[ok], xx[ok], w[k][ok]; pos[yy, xx] = ww @ v; nor[yy, xx] = ww @ bn[vi]; has[yy, xx] = True
 iy, ix = np.where(has); Q = pos[iy, ix]; N = nor[iy, ix]; N /= np.linalg.norm(N, axis=1)[:, None]+1e-9; C = px[iy, ix, :3].copy()
 def blur(a, r):
     for axx in (0, 1):
@@ -163,9 +171,11 @@ def sample(im, xy):
     if im.ndim == 3: u, v = u[:, None], v[:, None]
     return im[j, i]*(1-u)*(1-v)+im[j, i+1]*u*(1-v)+im[j+1, i]*(1-u)*v+im[j+1, i+1]*u*v
 g1 = toPhoto(Q[:, :2]); g2 = toPhoto(Q[:, :2]*[-1, 1])
-front = ss(.12, .5, N[:, 2])*ss(.02, .045, Q[:, 2]); w1 = ss(2, 22, sample(clean, g1))*front; w2 = ss(2, 22, sample(clean, g2))*front*(1-w1)
+front = (Q[:, 1] > 1.47)*ss(.12, .5, N[:, 2])*ss(.02, .045, Q[:, 2]); w1 = ss(2, 22, sample(clean, g1))*front; w2 = ss(2, 22, sample(clean, g2))*front*(1-w1)
 lum = C @ np.array([.4, .45, .15]); k = lum/np.median(lum[(Q[:, 1] > 1.6) & (Q[:, 2] > .1)]); grain = (soft(k, 1)-soft(k, 6))
 skin = tone*(1+grain[:, None]*.35)*(1-.10*ss(.06, -.02, Q[:, 2])[:, None])
+lb = np.clip(soft(lum, 2)/np.maximum(soft(lum, 45), .05), .6, 1.25); sotto = ss(1.50, 1.44, Q[:, 1]); warm = np.array([1, .93, .90])
+skin = skin*(1-sotto)[:, None]+tone*(1+(lb-1)[:, None]*.75)*np.where((lb < 1)[:, None], warm**((1-lb)[:, None]*3), 1)*(1-.05*sotto)[:, None]*sotto[:, None]
 c1, c2 = sample(flat, g1), sample(flat, g2)
 skin = skin*(1-w1-w2)[:, None]+c1*w1[:, None]+c2*w2[:, None]
 # palpebre nascoste: niente occhio stampato sulla pelle quando sbatte le ciglia
@@ -174,19 +184,17 @@ ly = warp(np.array([[0, m(600, 902)[1]]]))[0, 1]; inside = ss(.0, -.35, N[:, 2])
 # cuoio capelluto scuro sotto i capelli
 HL = lambda x: 1.722-1.9*np.abs(x-.004)**1.55-1.6*np.maximum(0, np.abs(x)-.058)
 hl = HL(Q[:, 0]); behind = ss(.058, .044, Q[:, 2])*ss(1.60, 1.625, Q[:, 1])*ss(.105, .03, Q[:, 2]); ear = np.abs(Q[:, 0]) > .079
-scalp = np.maximum(ss(-.004, .004, Q[:, 1]-hl), behind*(~ear)*ss(.035, .01, Q[:, 2])); scalp *= 1-ss(.076, .080, np.abs(Q[:, 0]))*ss(1.692, 1.686, Q[:, 1])*(Q[:, 2] > -.02); skin = mix(skin, [.02, .016, .017], soft(scalp, 5))
+scalp = np.maximum(ss(-.004, .004, Q[:, 1]-hl), behind*(~ear)*ss(.035, .01, Q[:, 2])); scalp *= Q[:, 1] > 1.5; scalp *= 1-ss(.076, .080, np.abs(Q[:, 0]))*ss(1.692, 1.686, Q[:, 1])*(Q[:, 2] > -.02); skin = mix(skin, [.02, .016, .017], soft(scalp, 5))
+# sotto l'abito la pelle non si vede mai: tinta unita, senza dettagli anatomici, e via le parti dell'atlante non usate
+sotto_abito = (np.abs(Q[:, 0]) < .24)*ss(1.33, 1.30, Q[:, 1])*ss(.70, .76, Q[:, 1]); skin = mix(skin, tone*.95, sotto_abito)
+r0, r1, c0, c1_ = [int(v*S) for v in (.15, .37, .24, .46)]; blk = px[r0:r1, c0:c1_]; blk[~has[r0:r1, c0:c1_], :3] = tone*.95
 px[iy, ix, :3] = np.clip(skin, 0, 1); px[..., 3] = 1; img.pixels.foreach_set(px.ravel()); img.update(); img.pack()
 bpy.data.objects.remove(O.pop('Human.mindfront_eyebrows_02'))
 
 # ---- capelli lunghi: guide che scendono dalla riga lungo il cranio e poi cadono, appoggiandosi alle spalle ----
 bpy.data.objects.remove(O.pop('Human.ponytail01'))
 face.data.calc_loop_triangles(); tree = BVHTree.FromPolygons([tuple(p) for p in P], [tuple(t.vertices) for t in face.data.loop_triangles])
-before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=BODY); OFF = np.array([0, .012, -.046]); bv, bt = [], []
-for o in set(bpy.data.objects)-before:
-    if o.type == 'MESH' and o.name != 'Icosphere' and o.find_armature():
-        o.data.calc_loop_triangles(); mw = o.matrix_world; q = gl(np.array([mw @ v.co for v in o.data.vertices]))-OFF; base0 = len(bv); bv += [tuple(x) for x in q]; bt += [tuple(i+base0 for i in t.vertices) for t in o.data.loop_triangles]
-print('busto', np.array(bv).min(0), np.array(bv).max(0)); btree = BVHTree.FromPolygons(bv, bt)
-for o in set(bpy.data.objects)-before: bpy.data.objects.remove(o)
+btree = BVHTree.FromPolygons([tuple(map(float, a)) for a in np.vstack([K['skin_p'], K['dress_p'], K['skirt_p']])], [tuple(map(int, t)) for t in np.vstack([K['skin_t'], K['dress_t']+len(K['skin_p']), K['skirt_t']+len(K['skin_p'])+len(K['dress_p'])])])
 def rest(p, gap):                                    # spinge fuori dal busto
     for _ in range(2):
         h = btree.find_nearest(Vector(p), .12)
@@ -206,9 +214,9 @@ def guide(side, a, lift, tip, n=26, root=None):
         fw_ = (.62 if side < 0 else .50)*(1-a)**1.5; q = unit(d0*(1-u)+d1*u+np.array([side*.45*u*(1-u), .20*u*(1-u), fw_*u*(1-u)*1.6]))
         r = skull(q); pts.append(CEN+q*(min(r, .088 if abs(q[0]) > .8 else .15)+lift*(.25+.75*math.sin(min(1, u*1.5)*math.pi/2))))
     p = pts[-1].copy(); L = p[1]-tip; m_ = n-11
-    front = side < 0 and a < .34
+    front = side < 0 and a < .46
     for i in range(1, m_+1):
-        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.088-.018*u+.030*a, y1, .075+.055*u-.11*a]) if front else np.array([p[0]*(.97 if side > 0 else .985), y1, -.085-.055*u*(1 if a > .15 else .8)])
+        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.072-.080*(a/.46)-.018*u, y1, .075+.055*u-.11*a]) if front else np.array([p[0]*(.97 if side > 0 else .985), y1, -.085-.055*u*(1 if a > .15 else .8)])
         k = .16 if front else .20; p = np.array([p[0]+(tgt[0]-p[0])*k, y1, p[2]+(tgt[2]-p[2])*k]); p = rest(p, .007+lift*.8); p[1] = min(p[1], pts[-1][1]-.002) if u < .98 else p[1]; pts.append(p.copy())
     pts = np.array(pts)
     for _ in range(3): pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])/4
@@ -227,7 +235,7 @@ def ribbon(path, w, u0, u1, twist=0):
 for side in (-1, 1):
     for layer, (cnt, lift, w) in enumerate(((54, .004, .026), (60, .008, .018), (54, .012, .011), (18, .016, .003))):
         for i in range(cnt):
-            a = min(1, max(0, (i+rng.uniform(-.4, .4))/(cnt-1)))**(1.35 if side < 0 else 1); tip = 1.235+rng.uniform(-.02, .02)+(0 if layer < 3 else rng.uniform(-.01, .05))
+            a = min(1, max(0, (i+rng.uniform(-.4, .4))/(cnt-1)))**(1.5 if side < 0 else 1); tip = 1.13+rng.uniform(-.02, .02)+(0 if layer < 3 else rng.uniform(-.01, .05))
             g = guide(side, a, lift*rng.uniform(.9, 1.1), tip); c = rng.integers(0, 8)
             ribbon(g, w*rng.uniform(.85, 1.15), c/8+.004, (c+1)/8-.004, rng.uniform(-.12, .12))
 for side in (-1, 1):                                 # prima fila: nasce dall'attaccatura e va indietro
@@ -236,7 +244,7 @@ for side in (-1, 1):                                 # prima fila: nasce dall'at
             t = min(1, max(0, (i+rng.uniform(-.4, .4))/(cnt-1))); hx = side*(.080*t)+.006*(1-t); hy = float(HL(hx))+rng.uniform(-.003, .004)+up
             h = tree.ray_cast(Vector((hx, hy, .3)), Vector((0, 0, -1)))
             if h[0] is None: continue
-            c = rng.integers(0, 8); ribbon(guide(side, .02+.20*t+rng.uniform(0, .05), lift, 1.24+rng.uniform(-.03, .03), root=np.array(h[0])), w*rng.uniform(.85, 1.15), c/8+.004, (c+1)/8-.004, rng.uniform(-.1, .1))
+            c = rng.integers(0, 8); ribbon(guide(side, .02+.20*t+rng.uniform(0, .05), lift, 1.14+rng.uniform(-.03, .03), root=np.array(h[0])), w*rng.uniform(.85, 1.15), c/8+.004, (c+1)/8-.004, rng.uniform(-.1, .1))
 me = bpy.data.meshes.new('hair'); me.from_pydata([tuple(p) for p in bl(np.array(V))], [], FC); ul = me.uv_layers.new()
 for l in me.loops: ul.data[l.index].uv = UV[l.vertex_index]
 me.polygons.foreach_set('use_smooth', [True]*len(me.polygons)); me.normals_split_custom_set_from_vertices([tuple(p) for p in bl(np.array(NR))])

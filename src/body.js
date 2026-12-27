@@ -11,14 +11,14 @@ const NUM={testagira:[-80,80],testachina:[-45,55],testapiega:[-40,40],bustogira:
 const STEP={gira:[-1080,1080],avanti:[-150,150],lato:[-150,150],salto:[0,60]};       // valgono solo per la loro fase
 const HAND={aperta:'99999',pugno:'00000',indica:'09000',pollice:'90000',vittoria:'09900',corna:'09009',telefono:'90009',ok:'33999',morbida:'76655',pinza:'44000'};
 // punto: osso, posizione a riposo (x verso l'esterno della mano usata), normale della superficie, direzione delle dita, distanza dal polso
-const POINT={
-  naso:['Head',0,1.632,.118,[0,0,1],[-.45,.75,-.45],.17],bocca:['Head',0,1.592,.112,[0,0,1],[-.6,.75,-.2],.15],mento:['Head',0,1.55,.1,[0,-.4,.9],[-.45,.85,-.1],.15],
-  guancia:['Head',.058,1.6,.065,[.75,0,.65],[-.05,1,-.25],.11],occhi:['Head',.034,1.66,.1,[0,0,1],[-.6,.8,-.1],.14],fronte:['Head',0,1.7,.09,[0,.2,1],[-1,.3,-.15],.12],
-  tempia:['Head',.075,1.69,.05,[.7,.1,.7],[-.7,.55,.1],.17],orecchio:['Head',.088,1.64,-.02,[1,0,.2],[-.05,.95,-.3],.12],testa:['Head',.02,1.775,-.01,[0,1,0],[-1,.1,.1],.12],nuca:['Head',.035,1.64,-.11,[.1,0,-1],[-1,.25,0],.1],
-  petto:['Spine2',.03,1.38,.175,[0,0,1],[-1,.2,-.1],.11],pancia:['Spine',.02,1.13,.115,[0,0,1],[-1,-.05,-.1],.1],
-  fianco:['Hips',.155,1.03,.02,[1,.1,0],[-.15,-.55,.8],.08],spalla:['Spine2',-.16,1.47,.07,[-.1,.6,.8],[-1,.15,-.15],.12],spallastessa:['Spine2',.17,1.48,.05,[0,.7,.7],[-.1,.4,-1],.13],
-  braccio:['Spine2',-.15,1.25,.19,[0,0,1],[-1,.12,-.2],.08],schiena:['Spine',-.02,1.12,-.13,[0,0,-1],[-1,.1,0],.1],
-  coscia:['UpLeg',.1,.72,.1,[0,0,1],[-.1,-1,.05],.09],ginocchio:['Leg',.09,.5,.085,[0,.2,1],[-.1,-1,.1],.09],piede:['ToeBase',.1,.07,.1,[0,1,.2],[0,-.75,.65],.13],
+const POINT={ // misure del corpo senza tacchi
+  naso:['Head',0,1.625,.166,[0,0,1],[-.45,.75,-.45],.17],bocca:['Head',0,1.583,.158,[0,0,1],[-.6,.75,-.2],.15],mento:['Head',0,1.54,.146,[0,-.4,.9],[-.45,.85,-.1],.15],
+  guancia:['Head',.058,1.59,.11,[.75,0,.65],[-.05,1,-.25],.11],occhi:['Head',.034,1.65,.146,[0,0,1],[-.6,.8,-.1],.14],fronte:['Head',0,1.69,.137,[0,.2,1],[-1,.3,-.15],.12],
+  tempia:['Head',.078,1.68,.09,[.7,.1,.7],[-.7,.55,.1],.17],orecchio:['Head',.09,1.63,.02,[1,0,.2],[-.05,.95,-.3],.12],testa:['Head',.02,1.785,.03,[0,1,0],[-1,.1,.1],.12],nuca:['Head',.035,1.63,-.08,[.1,0,-1],[-1,.25,0],.1],
+  petto:['Spine2',.03,1.33,.125,[0,0,1],[-1,.25,-.1],.11],pancia:['Spine',.02,1.13,.16,[0,0,1],[-1,-.05,-.1],.1],
+  fianco:['Hips',.165,1.035,.02,[1,.1,0],[-.15,-.55,.8],.08],spalla:['Spine2',-.16,1.43,.03,[-.1,.6,.8],[-1,.15,-.15],.12],spallastessa:['Spine2',.16,1.44,.02,[0,.7,.7],[-.1,.4,-1],.13],
+  braccio:['Spine2',-.14,1.19,.2,[0,0,1],[-1,.12,-.2],.08],schiena:['Spine',-.02,1.1,-.07,[0,0,-1],[-1,.1,0],.1],
+  coscia:['UpLeg',.11,.68,.13,[0,0,1],[-.1,-1,.05],.09],ginocchio:['Leg',.105,.5,.07,[0,.2,1],[-.1,-1,.1],.09],piede:['ToeBase',.105,.04,.13,[0,1,.2],[0,-.75,.65],.13],
 };
 const WORDS={su:[0,1,0],alto:[0,1,0],giu:[0,-1,0],basso:[0,-1,0],avanti:[0,0,1],dietro:[0,0,-1],indietro:[0,0,-1]};
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f_]/g,'');
@@ -47,7 +47,7 @@ export function parseBody(text){
       m=/^(.*?)(dx|sx)?$/.exec(k);const base=PAIR[m[1]]||m[1];for(const side of m[2]?[m[2]]:['dx','sx']){
         const sg=SIDES[side][1],put=(key,val)=>{if(val!==undefined&&val!==null){ph.set[key+side]=val;any=true}};
         if(v==='riposo'&&/^(mano|braccio|gamba|piede|dita|palmo)$/.test(base)){put({mano:'arm',braccio:'arm',gamba:'leg',piede:'leg',dita:'fingers',palmo:'palm'}[base],'riposo');continue}
-        if(base==='mano'){const c=triple(v);put('arm',c?{at:V(sg*c[0]/100,c[1]/100,c[2]/100)}:POINT[v]||['cuore','centro','terra','persona'].includes(v)?{point:v}:direction(v,sg)?{up:direction(v,sg)}:null)}
+        if(base==='mano'){const c=triple(v);put('arm',c?{at:V(sg*c[0]/94,c[1]/94,c[2]/94)}:POINT[v]||['cuore','centro','terra','persona'].includes(v)?{point:v}:direction(v,sg)?{up:direction(v,sg)}:null)}
         else if(base==='braccio'){const d=direction(v,sg);if(d)put('arm',{up:d})}
         else if(base==='avambraccio'){const d=direction(v,sg);if(d)put('fore',d)}
         else if(base==='palmo')put('palm',v==='persona'?v:direction(v,sg));
@@ -82,12 +82,11 @@ const m1=new THREE.Matrix4(),m2=new THREE.Matrix4();
 const basis=(d,b,out=Q())=>{const e1=d.clone().normalize(),e2=b.clone().addScaledVector(e1,-b.dot(e1));if(e2.lengthSq()<1e-6)e2.copy(Math.abs(e1.y)<.9?Y:Z).addScaledVector(e1,-(Math.abs(e1.y)<.9?e1.y:e1.z));e2.normalize();return out.setFromRotationMatrix(m1.makeBasis(e1,e2,V().crossVectors(e1,e2)))};
 const FINGERS=['Thumb','Index','Middle','Ring','Pinky'];
 export class Body{
-  constructor(root,bones){
-    this.root=root;this.B=bones;this.bind={};this.canStep=()=>true;this.yaw=0;this.queue=[];
+  constructor(root,bones,lift=0){
+    this.root=root;this.lift=lift;this.B=bones;this.bind={};this.canStep=()=>true;this.yaw=0;this.queue=[];
     // posa di costruzione (braccia aperte), da cui si ricavano assi e misure
-    root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert();let sk;root.traverse(o=>{if(o.isSkinnedMesh&&!sk&&o.name!=='hair'&&o.skeleton.bones.length>20)sk=o});
-    sk.skeleton.bones.forEach((b,i)=>{const M=inv.clone().multiply(sk.matrixWorld).multiply(sk.bindMatrixInverse).multiply(m2.copy(sk.skeleton.boneInverses[i]).invert()),p=V(),q=Q();M.decompose(p,q,V());this.bind[b.name.replace('mixamorig','')]={p,q,M:new THREE.Matrix4().compose(p,q,V(1,1,1)).invert()}});
-    for(const n in bones)if(!this.bind[n]){const M=inv.clone().multiply(bones[n].matrixWorld),p=V(),q=Q();M.decompose(p,q,V());this.bind[n]={p,q,M:new THREE.Matrix4().compose(p,q,V(1,1,1)).invert()}}
+    root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert();
+    for(const n in bones){const M=inv.clone().multiply(bones[n].matrixWorld),p=V(),q=Q();M.decompose(p,q,V());this.bind[n]={p,q,M:new THREE.Matrix4().compose(p,q,V(1,1,1)).invert()}}
     this.len=(a,b)=>this.bind[a].p.distanceTo(this.bind[b].p);
     this.stop(true);
   }
@@ -145,7 +144,7 @@ export class Body{
   quat(n){return this.rq.clone().invert().multiply(this.B[n].getWorldQuaternion(Q()))}
   setQuat(n,q){const b=this.B[n];b.quaternion.copy(b.parent.getWorldQuaternion(Q()).invert().multiply(this.rq).multiply(q));b.updateWorldMatrix(false,true)}
   turn(n,q){this.setQuat(n,q.clone().multiply(this.quat(n)))}
-  shift(v){const h=this.B.Hips,w=h.getWorldPosition(V()).add(v.clone().applyQuaternion(this.rq));h.position.copy(h.parent.worldToLocal(w));h.updateWorldMatrix(false,true)}
+  shift(v){const h=this.B.Hips,w=h.getWorldPosition(V()).add(v.clone().multiplyScalar(this.root.scale.x).applyQuaternion(this.rq));h.position.copy(h.parent.worldToLocal(w));h.updateWorldMatrix(false,true)}
   read(names){return names.map(n=>this.B[n].quaternion.clone())}
   write(names,qs){names.forEach((n,i)=>this.B[n].quaternion.copy(qs[i]));this.B[names[0]].updateWorldMatrix(false,true)}
   mix(a,b,k){return a.map((q,i)=>q.clone().slerp(b[i],k))}
@@ -161,12 +160,12 @@ export class Body{
     const [N,sg]=SIDES[s],flip=a=>V(sg*a[0],a[1],a[2]);
     if(spec.at){const S=this.pos(N+'Arm'),u=spec.at.clone().sub(S).normalize();return {T:spec.at.clone(),pole:V(sg*.7,-1,-.5)}}
     const p=spec.point;
-    if(p==='centro'){const C=this.chestMat();return {T:V(sg*.022,1.31,.3).addScaledVector(V(0,.94,.34),-.09).applyMatrix4(C),u:V(0,.94,.34).transformDirection(C),n:V(-sg,0,0).transformDirection(C),pole:V(sg*1,-.7,-.1)}}
+    if(p==='centro'){const C=this.chestMat();return {T:V(sg*.022,1.27,.28).addScaledVector(V(0,.94,.34),-.09).add(V(0,this.lift)).applyMatrix4(C),u:V(0,.94,.34).transformDirection(C),n:V(-sg,0,0).transformDirection(C),pole:V(sg*1,-.7,-.1)}}
     if(p==='terra'){const h=this.pos(N+'Arm');return {T:V(sg*.2,.075,Math.max(.12,h.z+.02)),u:V(-sg*.1,-.12,1).normalize(),n:V(0,-1,0),pole:V(sg*.8,.2,-.6)}}
     if(p==='persona'){const S=this.pos(N+'Arm'),d=this.eye.clone();d.y-=.28;d.sub(S);const L=Math.min(.94*(this.len(N+'Arm',N+'ForeArm')+this.len(N+'ForeArm',N+'Hand')),Math.max(.2,d.length()-.3));d.normalize();return {T:S.addScaledVector(d,L),u:d.clone(),n:V(-sg*.35,1,0),pole:V(sg*.5,-1,-.2)}}
-    let [bone,x,y,z,n,u,L]=p==='cuore'?['Spine2',.055*sg,1.385,.17,[0,0,1],[-1,.25,-.1],.1]:POINT[p];if(/Leg|Toe/.test(bone))bone=N+bone;
+    let [bone,x,y,z,n,u,L]=p==='cuore'?['Spine2',.055*sg,1.34,.125,[0,0,1],[-1,.25,-.1],.1]:POINT[p];if(/Leg|Toe/.test(bone))bone=N+bone;
     const M=this.inv.clone().multiply(this.B[bone].matrixWorld),q=Q(),t=V();M.decompose(t,q,V());M.compose(t,q,V(1,1,1)).multiply(this.bind[bone].M);
-    const P=flip([x,y,z]),nn=flip(n).normalize(),uu=flip(u).normalize();if(p==='braccio'&&sg>0){P.y+=.035;P.z+=.05}
+    const P=flip([x,y+this.lift,z]),nn=flip(n).normalize(),uu=flip(u).normalize();if(p==='braccio'&&sg>0){P.y+=.035;P.z+=.05}
     P.addScaledVector(nn,.022).addScaledVector(uu,-L).applyMatrix4(M);nn.transformDirection(M);uu.transformDirection(M);
     const pole=/^(nuca|testa|fronte|tempia|orecchio)$/.test(p)?V(sg,.25,.25):/fianco|schiena/.test(p)?V(sg,-.05,-.75):/spalla|braccio|petto|cuore|pancia/.test(p)?V(sg*.8,-.8,.15):V(sg*.55,-1,.1);
     return {T:P,u:uu,n:nn.negate(),pole:pole.applyQuaternion(this.D)};
@@ -251,7 +250,7 @@ export class Body{
   write2(names,qs){names.forEach((n,i)=>this.B[n].quaternion.copy(qs[i]))}
 }
 // spessore attorno alle ossa, per appoggiare il corpo a terra
-const REST={Hips:.115,Spine1:.11,Spine2:.13,Head:.09,LeftUpLeg:.09,RightUpLeg:.09,LeftLeg:.055,RightLeg:.055,LeftFoot:.075,RightFoot:.075,LeftToeBase:.025,RightToeBase:.025,LeftArm:.07,RightArm:.07,LeftForeArm:.045,RightForeArm:.045,LeftHand:.035,RightHand:.035};
+const REST={Hips:.125,Spine1:.1,Spine2:.11,Head:.1,LeftUpLeg:.095,RightUpLeg:.095,LeftLeg:.06,RightLeg:.06,LeftFoot:.075,RightFoot:.075,LeftToeBase:.06,RightToeBase:.06,LeftArm:.07,RightArm:.07,LeftForeArm:.045,RightForeArm:.045,LeftHand:.035,RightHand:.035};
 
 export const BODY_GUIDE=`Hai la padronanza completa del tuo corpo. Quando ti chiedono un movimento, una posa, un ballo o un'imitazione, componilo tu con [corpo ...]: non ti serve che esista già. Scrivi una o più fasi separate da /, e ogni fase è una serie di chiave=valore. Una fase porta il corpo in una posa; ciò che non nomini resta come nella fase prima. Alla fine torni da sola alla posa naturale, a meno che tu scriva resta: usalo quando la richiesta è una posizione da tenere (alza, girati, siediti, mettiti), non quando è un'azione che finisce (salta, applaudi, balla). Destra e sinistra sono le tue: dx è la tua destra.
 
