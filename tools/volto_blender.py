@@ -1,7 +1,8 @@
 """Rimodella il volto in Blender: lineamenti (target MakeHuman CC0 e punti presi da un'immagine frontale), pelle, capelli lunghi neri.
 Uso: python tools/volto_blender.py mpfb.glb <cartella 'data' di mpfb2> frontale.png corpo.npz uscita.glb     (serve: pip install bpy)
 frontale.png: immagine 1408x1760 generata con IA; i punti in LM si riferiscono a quella."""
-import bpy, sys, gzip, math, random
+import bpy, sys, os, gzip, math, random, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from figura import busto
 import numpy as np
 from mathutils import Vector
 from mathutils.kdtree import KDTree
@@ -73,7 +74,7 @@ move(eyes, de)
 inner = hd[(np.abs(P0[hd, 0]) < .03) & (np.abs(P0[hd, 1]-1.578) < .02) & (P0[hd, 2] > .09)]
 for n in ('Human.teeth_base', 'Human.tongue01'):
     o = O[n]; dm = np.tile(d[inner].mean(0), (len(o.data.vertices), 1)); dm[:, 2] -= .006; move(o, dm)
-move(face, d); P = P0+d
+d += busto(P0+d)-(P0+d); move(face, d); P = P0+d       # collo sottile come nel corpo
 
 # ---- punti corrispondenti: modello (metri, visto di fronte) e immagine (pixel) ----
 m = lambda X, Y: ((X-600)/6000, 1.73-Y/6000)
@@ -216,8 +217,8 @@ def guide(side, a, lift, tip, n=26, root=None):
     p = pts[-1].copy(); L = p[1]-tip; m_ = n-11
     front = side < 0 and a < .46
     for i in range(1, m_+1):
-        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.072-.080*(a/.46)-.018*u, y1, .075+.055*u-.11*a]) if front else np.array([p[0]*(.97 if side > 0 else .985), y1, -.085-.055*u*(1 if a > .15 else .8)])
-        k = .16 if front else .20; p = np.array([p[0]+(tgt[0]-p[0])*k, y1, p[2]+(tgt[2]-p[2])*k]); p = rest(p, .007+lift*.8); p[1] = min(p[1], pts[-1][1]-.002) if u < .98 else p[1]; pts.append(p.copy())
+        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.062-.052*(a/.46)-.012*u, y1, .075+.055*u-.11*a]) if front else np.array([p[0]*(.97 if side > 0 else .985), y1, -.085-.055*u*(1 if a > .15 else .8)])
+        k = .16 if front else .20; p = np.array([p[0]+(tgt[0]-p[0])*k, y1, p[2]+(tgt[2]-p[2])*k]); p = rest(p, .011+lift*.8); p[1] = min(p[1], pts[-1][1]-.002) if u < .98 else p[1]; pts.append(p.copy())
     pts = np.array(pts)
     for _ in range(3): pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])/4
     for i in range(12):                              # la lisciatura accorcia: riporta i punti fuori dal cranio

@@ -2,7 +2,8 @@
 Uso: python tools/corpo_blender.py mpfb.glb <cartella 'data' di mpfb2> corpo.npz     (serve: pip install bpy)
 La cartella data deve contenere 3dobjs, targets e rigs. Le misure dell'abito seguono tre immagini generate con IA.
 Il risultato va a volto_blender.py (pelle, capelli) e a build-assets.mjs (scheletro)."""
-import bpy, sys, gzip, json, math
+import bpy, sys, os, gzip, json, math
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from figura import slancia, ossa
 import numpy as np
 from mathutils.kdtree import KDTree
 SRC, DATA, OUT = sys.argv[-3:]
@@ -212,6 +213,8 @@ cov |= (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .775) & (B[:, 1] < 1.1
 keep = ~cov[tri0].all(1); face = (B[tri0][:, :, 1] > 1.462).all(1) & ((B[tri0][:, :, 1] > 1.54) | (np.abs(B[tri0][:, :, 0]) < .085)).all(1)
 half = len(quads); mp = np.array([list(q.vertices) for q in hu.data.polygons if len(q.vertices) == 3]); have = set(map(tuple, np.sort(ids[mp], 1))); isin = np.array([tuple(sorted(t)) in have for t in tri0]); alt = np.array([tuple(sorted((q[0], q[1], q[3]))) in have and tuple(sorted((q[1], q[2], q[3]))) in have for q in quads])
 fq = face[:half] & face[half:] & (isin[:half] & isin[half:] | alt); print('quadrati del volto', fq.sum()); keep &= ~np.concatenate([fq, fq])           # la testa sta in head.glb
+# ---- figura slanciata: tutto insieme, corpo, abito, scarpe e ossa ----
+B, cp, SP, hp, shoeP = [slancia(p, w, BN, JO) for p, w in ((B, WT), (cp, cw), (SP, SW*0), (hp, hw), (shoeP, shoeW))]; JO = ossa(JO, BN); GY = shoeP[:, 1].min()
 N = normals(B, tri0); pair, inv = np.unique(np.column_stack([tri0[keep].ravel(), triT[keep].ravel()]), axis=0, return_inverse=True)
 sk = dict(p=B[pair[:, 0]], n=N[pair[:, 0]], uv=T[pair[:, 1]], w=WT[pair[:, 0]], t=inv.reshape(-1, 3))
 out = {}

@@ -25,7 +25,7 @@ export class Skirt{
     for(let i=0;i<N;i++){const dx=P.getX(i)-this.S[i*3],dy=P.getY(i)-this.S[i*3+1],dz=P.getZ(i)-this.S[i*3+2];for(let k=0;k<3;k++)this.off[i*3+k]=dx*this.F[i*9+k*3]+dy*this.F[i*9+k*3+1]+dz*this.F[i*9+k*3+2]}
     const G=new THREE.BufferGeometry();this.pa=new THREE.BufferAttribute(new Float32Array(P.array),3).setUsage(THREE.DynamicDrawUsage);this.na=new THREE.BufferAttribute(new Float32Array(N*3),3).setUsage(THREE.DynamicDrawUsage);G.setAttribute('position',this.pa);G.setAttribute('normal',this.na);G.setIndex(g.index);
     this.mesh=new THREE.Mesh(G,mesh.material);this.mesh.name='skirt';this.mesh.frustumCulled=false;root.add(this.mesh);mesh.removeFromParent();this.acc=0;this.fresh=true;this.its=7;this.ms=0;
-    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.094,.080],[s+'Leg',s+'Foot',.066,.045],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.118,.118,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.112,.105]);
+    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.081,.069],[s+'Leg',s+'Foot',.058,.041],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.102,.102,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.097,.09]);
     this.caps=new Float32Array(this.capsules.length*8);this.legs=this.capsules.flatMap((c,i)=>/Leg$/.test(c[0])&&!/UpLeg$/.test(c[1])?[i*8]:[]);this.stuck=new Uint8Array(this.n);this.last=new THREE.Vector3();
   }
   // interpola le particelle e calcola la terna locale (lungo l'orlo, verso il basso, normale)
@@ -64,7 +64,8 @@ export class Skirt{
   update(dt){
     const t0=performance.now();
     this.goals();v.setFromMatrixPosition(this.B.Hips.matrixWorld);
-    if(this.fresh||v.distanceTo(this.last)>.6){this.p.set(this.goal);this.q.set(this.goal);this.fresh=false;for(let i=0;i<40;i++)this.step()}
+    if(this.fresh||v.distanceTo(this.last)>.6){const G=this.goal;for(let i=0;i<this.n*3;i+=3){const k=1+.3*i/(this.n*3);this.p[i]=v.x+(G[i]-v.x)*k;this.p[i+1]=G[i+1];this.p[i+2]=v.z+(G[i+2]-v.z)*k}this.q.set(this.p);this.fresh=false;   // parte larga, così si posa senza infilarsi tra le gambe
+      for(let i=0;i<40;i++)this.step()}
     this.last.copy(v);this.untangle();this.acc=Math.min(this.acc+dt,STEP*4);while(this.acc>=STEP){this.step();this.acc-=STEP}
     // superficie fine, nello spazio del personaggio
     const e=m.copy(this.root.matrixWorld).invert().elements,L=this.loc||=new Float32Array(this.n*3),p=this.p;for(let i=0;i<this.n*3;i+=3){const x=p[i],y=p[i+1],z=p[i+2];L[i]=e[0]*x+e[4]*y+e[8]*z+e[12];L[i+1]=e[1]*x+e[5]*y+e[9]*z+e[13];L[i+2]=e[2]*x+e[6]*y+e[10]*z+e[14]}

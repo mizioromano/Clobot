@@ -124,6 +124,11 @@ function filterPrimitive(doc,prim,keep){
     if(p==='scale'||(p==='translation'&&!/Hips/.test(c.getTargetNode().getName())))c.dispose();}
   // il bacino animato si muove attorno alla nuova altezza
   for(const a of root.listAnimations())for(const c of a.listChannels())if(c.getTargetPath()==='translation'){const o=c.getSampler().getOutput(),v=o.getArray().slice();for(let i=0;i<v.length;i++)v[i]+=hips1[i%3]-hips0[i%3];o.setArray(v)}
+  // postura più raccolta: da ferma piedi vicini e braccia lungo il corpo
+  for(const a of root.listAnimations()){const g={idle:[3.6,4],walk:[1.5,3]}[a.getName()];if(!g)continue;
+    for(const c of a.listChannels()){if(c.getTargetPath()!=='rotation')continue;const n=c.getTargetNode().getName().replace('mixamorig:',''),m=/^(Left|Right)(UpLeg|Foot|Arm)$/.exec(n);if(!m)continue;
+      const deg=(m[2]==='Arm'?-g[1]:m[2]==='Foot'?g[0]:-g[0])*(m[1]==='Left'?1:-1),P=R0.get(par(n)).q,D=P.clone().invert().multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),deg*Math.PI/180)).multiply(P);
+      const o=c.getSampler().getOutput(),v=o.getArray().slice(),q=new Quaternion();for(let i=0;i<v.length;i+=4)q.fromArray(v,i).premultiply(D).toArray(v,i);c.getSampler().setOutput(o.clone().setArray(v))}}
   await doc.transform(prune({keepLeaves:true,keepAttributes:true}),dedup());
   await io.write(out+'/body.glb',doc);
 }

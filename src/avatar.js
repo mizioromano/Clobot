@@ -23,7 +23,7 @@ export const STATE_COLORS={idle:0x39c8ff,listening:0x2be8c0,thinking:0xa97bff,sp
 const GLSL_REVEAL=`if(vWorldY>uReveal)discard;`;
 const GLSL_EDGE=`totalEmissiveRadiance+=uGlow*3.*smoothstep(.05,0.,uReveal-vWorldY);`;
 
-const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.055*smoothstep(.5,.62,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
+const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.055*smoothstep(.47,.59,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
 export class Avatar{
   constructor(){
     this.root=new THREE.Group();
@@ -115,7 +115,7 @@ export class Avatar{
     // cuciture in vita e lungo il corpino, interno della gonna più scuro
     return this.patch(new THREE.MeshStandardMaterial({color:0x8e0614,roughness:.82,metalness:0,envMapIntensity:.7,side:under?0:2}),{vert:under?UNDER_DRESS:'',
       frag:under?'':`{float ax=abs(vRest.x),y=vRest.y,l=smoothstep(.0022,.0006,abs(y-1.0735));
-        float px=.064+.046*smoothstep(1.17,1.33,y);l=max(l,smoothstep(.0018,.0005,abs(ax-px))*step(1.0735,y)*smoothstep(1.345,1.335,y));
+        float px=.055+.040*smoothstep(1.17,1.33,y);l=max(l,smoothstep(.0018,.0005,abs(ax-px))*step(1.0735,y)*smoothstep(1.345,1.335,y));
         ${part==='skirt'?'':'diffuseColor.rgb*=1.-.55*l;'}if(!gl_FrontFacing)diffuseColor.rgb*=${part==='skirt'?'.35':'.7'};}`});
   }
   shoeMat(){return this.patch(new THREE.MeshStandardMaterial({color:0x0a0a0c,roughness:.34,metalness:0,envMapIntensity:1,side:2}));}
