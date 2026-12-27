@@ -8,14 +8,14 @@ Sito: https://mizioromano.github.io/Clobot/
 
 - `src/avatar.js`: corpo, volto, espressioni, labiale, sguardo, camminata
 - `src/brain.js`: conversazione con Claude (Haiku 5.5 di base, si cambia nelle impostazioni) e memoria
-- `src/voice.js`: voce ElevenLabs, ascolto dal browser o da ElevenLabs Scribe
+- `src/voice.js`: voce Google Chirp 3 HD, ElevenLabs o del dispositivo, ascolto dal browser o da ElevenLabs Scribe
 - `src/main.js`: scena, realtà aumentata, interfaccia
 
 Dopo una modifica in `src/`: `npm install` e `npm run build`, che rigenera `app.js`.
 
 ## Chiavi
 
-Il sito è pubblico e non contiene chiavi. Ognuno inserisce le proprie nelle impostazioni: restano nel browser del dispositivo e vanno solo ad Anthropic e a ElevenLabs. Non scriverle mai nel codice.
+Il sito è pubblico e non contiene chiavi. Ognuno inserisce le proprie nelle impostazioni: restano nel browser del dispositivo e vanno solo ad Anthropic e al servizio vocale scelto. Non scriverle mai nel codice.
 Se scegli Claude Opus 5.6, richiede che Anthropic conservi i dati per 30 giorni.
 
 ## Modelli 3D

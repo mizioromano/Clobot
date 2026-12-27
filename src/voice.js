@@ -12,6 +12,39 @@ export async function listVoices(key){
   return (await r.json()).voices.map(v=>({id:v.voice_id,name:v.name,info:[v.labels?.gender,v.labels?.accent,v.labels?.descriptive||v.labels?.description].filter(Boolean).join(', '),preview:v.preview_url,s:score(v)})).sort((a,b)=>b.s-a.s);
 }
 
+// ---------- Google Chirp 3 HD ----------
+const GAPI='https://texttospeech.googleapis.com/v1/text:synthesize',USE='clobot.google.uso';
+export const GOOGLE_VOICES=[['Sulafat','calda'],['Achernar','morbida'],['Despina','vellutata'],['Vindemiatrix','dolce'],['Aoede','ariosa'],['Gacrux','matura'],['Callirrhoe','rilassata'],['Erinome','limpida'],['Leda','giovane'],['Kore','decisa'],['Autonoe','luminosa'],['Zephyr','brillante'],['Laomedeia','vivace'],['Pulcherrima','diretta']];
+const month=()=>new Date().toISOString().slice(0,7);
+export function googleUsage(add=0){let u=JSON.parse(localStorage.getItem(USE)||'{}');if(u.m!==month())u={m:month(),n:0};if(add){u.n+=add;localStorage.setItem(USE,JSON.stringify(u))}return u.n;}
+function googleError(status,e){
+  const why=JSON.stringify(e||{});
+  if(/API_KEY_INVALID/.test(why))return 'la chiave Google non è valida.';
+  if(/SERVICE_DISABLED/.test(why))return 'nel progetto Google va attivata la Cloud Text-to-Speech API.';
+  if(/BILLING/i.test(why))return 'nel progetto Google va attivata la fatturazione.';
+  if(/REFERRER/.test(why))return `la chiave Google non accetta questo sito. Fra i siti consentiti metti ${location.origin}/*`;
+  if(/API_KEY_SERVICE_BLOCKED/.test(why))return 'la chiave Google è limitata ad altre API. Consenti Cloud Text-to-Speech API.';
+  if(status===429)return 'troppe richieste a Google in poco tempo.';
+  return e?.message||'errore '+status;
+}
+// Restituisce i campioni a 24 kHz di una frase
+export async function googleSpeech({key,voice,lang='it-IT',text,tags=[],signal}){
+  const soft=tags.includes('sussurra');
+  const r=await fetch(GAPI,{method:'POST',signal,headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify({input:{text},voice:{languageCode:lang,name:`${lang}-Chirp3-HD-${voice}`},audioConfig:{audioEncoding:'LINEAR16',sampleRateHertz:24000,speakingRate:soft?.84:.93,volumeGainDb:soft?-5:0}})});
+  const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(googleError(r.status,j?.error));e.status=r.status;throw e}
+  googleUsage(text.length);
+  const b=Uint8Array.from(atob(j.audioContent),c=>c.charCodeAt(0)),dv=new DataView(b.buffer);let o=0,end=b.length;
+  if(b.length>44&&dv.getUint32(0)===0x52494646){o=12;while(o+8<=b.length&&dv.getUint32(o)!==0x64617461)o+=8+dv.getUint32(o+4,true);end=Math.min(b.length,o+8+dv.getUint32(o+4,true));o+=8;}
+  const n=Math.max(0,end-o)>>1,d=new Float32Array(n);for(let i=0;i<n;i++)d[i]=dv.getInt16(o+i*2,true)/32768;return d;
+}
+// Google non dà i tempi delle lettere: le distribuisce solo sui tratti in cui c'è voce, così le pause restano pause
+export function estimateTimes(text,pcm,rate=24000){
+  const H=rate/100,F=Math.floor(pcm.length/H),lv=[];let max=0;for(let f=0;f<F;f++){let s=0;for(let i=0;i<H;i++)s+=pcm[f*H+i]**2;lv[f]=Math.sqrt(s/H);max=Math.max(max,lv[f])}
+  const on=lv.map((x,f)=>x>max*.06?f:-1).filter(f=>f>=0),cs=[...text],w=cs.map(c=>/[aeiouàèéìòù]/i.test(c)?1.25:/\p{L}/u.test(c)?.8:/\d/.test(c)?4:0),tot=w.reduce((a,b)=>a+b,0)||1;
+  const at=x=>on.length?on[Math.min(on.length-1,Math.floor(x*on.length))]/100:0;let a=0;const S=[],E=[];
+  for(const x of w){S.push(at(a/tot));a+=x;E.push(Math.max(S.at(-1),Math.min(S.at(-1)+.3,at(a/tot))))}return {cs,S,E};
+}
+
 export class Voice{
   constructor(cfg,avatar){this.cfg=cfg;this.avatar=avatar;this.jobs=[];this.gen=0;this.bad=new Set();this.onStart=this.onEnd=this.onLine=this.onTag=this.onError=()=>{};}
   unlock(){
@@ -35,10 +68,18 @@ export class Voice{
     if(L.positionX){set(L.positionX,e[12]);set(L.positionY,e[13]);set(L.positionZ,e[14]);set(L.forwardX,-e[8]);set(L.forwardY,-e[9]);set(L.forwardZ,-e[10]);set(L.upX,e[4]);set(L.upY,e[5]);set(L.upZ,e[6]);}
   }
   // Mette in coda una frase; last chiude il turno
-  say(text){this.jobs.push({text,...splitTags(text)});this.pump();}
+  say(text){
+    const j={text,...splitTags(text)};
+    // la frase parte subito verso Google, mentre lei dice ancora quella prima
+    if(this.remote==='google'&&j.plain){this.gac??=new AbortController();j.pcm=googleSpeech({key:this.cfg.googleKey,voice:this.cfg.googleVoice,lang:this.cfg.lang,text:j.plain,tags:j.tags,signal:this.gac.signal});j.pcm.catch(()=>{});}
+    this.jobs.push(j);this.pump();
+  }
   finish(){this.jobs.push({last:true});this.pump();}
-  stop(){this.gen++;this.jobs=[];this.ac?.abort();this.sources?.forEach(s=>{try{s.stop()}catch{}});this.sources=[];globalThis.speechSynthesis?.cancel();this.avatar.visemes=[];this.running=false;this.speaking=false;this.fake=null;}
-  get eleven(){return this.cfg.elevenKey&&this.cfg.voiceId&&!this.broken}
+  stop(){this.gen++;this.jobs=[];this.ac?.abort();this.gac?.abort();this.gac=null;this.sources?.forEach(s=>{try{s.stop()}catch{}});this.sources=[];globalThis.speechSynthesis?.cancel();this.avatar.visemes=[];this.running=false;this.speaking=false;this.fake=null;}
+  get remote(){
+    const c=this.cfg;if(performance.now()<(this.brokenUntil||0))return null;
+    return c.voiceProvider==='google'&&c.googleKey?'google':c.voiceProvider==='eleven'&&c.elevenKey&&c.voiceId?'eleven':null;
+  }
   begin(){if(!this.speaking){this.speaking=true;this.onStart();}}
   async pump(){
     if(this.running)return;this.running=true;const gen=this.gen;this.sources=[];this.next=0;let prev='';
@@ -47,9 +88,9 @@ export class Voice{
       if(!j){await new Promise(r=>setTimeout(r,25));continue}
       if(j.last){await this.drain(gen);break}
       try{
-        if(this.eleven&&j.plain){
-          try{await this.playEleven(j,prev,gen);prev=(prev+' '+j.plain).slice(-300);}
-          catch(e){if(gen!==this.gen)return;if(e.name==='AbortError')return;this.broken=true;this.onError('Voce ElevenLabs non disponibile: '+e.message+' Uso la voce del browser.');await this.drain(gen);await this.playBrowser(j,gen);}
+        const via=j.pcm?'google':this.remote==='eleven'?'eleven':null;if(via&&j.plain){
+          try{if(via==='google')await this.playGoogle(j,gen);else await this.playEleven(j,prev,gen);prev=(prev+' '+j.plain).slice(-300);}
+          catch(e){if(gen!==this.gen)return;if(e.name==='AbortError')return;this.brokenUntil=performance.now()+30000;this.onError(`Voce ${via==='google'?'Google':'ElevenLabs'} non disponibile: ${e.message} Uso la voce del dispositivo.`);await this.drain(gen);await this.playBrowser(j,gen);}
         }else await this.playBrowser(j,gen);
       }catch(e){this.onError('Voce: '+e.message)}
     }
@@ -66,6 +107,14 @@ export class Voice{
       if(r.ok)return r;err=await fail(r);if(![400,403,404,422].includes(r.status))throw err;this.bad.add(m);
     }
     if(models.length)models.forEach(m=>this.bad.delete(m));throw err||new Error('nessun modello vocale disponibile.');
+  }
+  async playGoogle(j,gen){
+    const c=this.ctx,pcm=await j.pcm;if(gen!==this.gen||!pcm.length)return;this.fake=null;
+    const ab=c.createBuffer(1,pcm.length,24000);ab.copyToChannel(pcm,0);const s=c.createBufferSource();s.buffer=ab;s.connect(this.an);
+    const at=Math.max(c.currentTime+.05,this.next+(this.next?.05:0));s.start(at);this.sources.push(s);this.next=at+ab.duration;
+    const {cs,S,E}=estimateTimes(j.plain,pcm);this.avatar.visemes.push(...charsToVisemes(cs,S,E,at));
+    setTimeout(()=>{if(gen!==this.gen)return;this.begin();this.onLine(j.plain);j.tags.forEach(t=>this.onTag(t))},Math.max(0,(at-c.currentTime)*1000));
+    while(gen===this.gen&&this.next-c.currentTime>1)await new Promise(r=>setTimeout(r,50));
   }
   async playEleven(j,prev,gen){
     const c=this.ctx,r=await this.request(j,prev),rd=r.body.getReader(),dec=new TextDecoder();let buf='',carry=new Uint8Array(0),first=true,jobStart=0,sent=0,lastEnd=0,relative=false;

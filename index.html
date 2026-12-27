@@ -42,6 +42,7 @@ dialog h2{margin:0 0 4px;font-size:24px}dialog h3{margin:26px 0 8px;font-size:18
 label{display:block;margin:12px 0 0;font-weight:600;font-size:15px}label>*:not([type=checkbox]){margin-top:5px;font-weight:400;font-size:17px}
 label.check{display:flex;gap:12px;align-items:center;min-height:44px}label.check input{width:24px;height:24px}
 .pick{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}
+.how{margin:8px 0 0;padding-left:22px;color:var(--soft);font-size:15px}.how li{margin:4px 0}code{overflow-wrap:anywhere;color:var(--ink)}
 .end{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
 a{color:#0a5f86}
 </style>
@@ -62,16 +63,24 @@ a{color:#0a5f86}
   </div>
 </div>
 <dialog id="settings" aria-labelledby="st"><form method="dialog">
-  <h2 id="st">Impostazioni</h2><p>Le chiavi restano salvate solo in questo browser e vengono inviate soltanto a Claude e a ElevenLabs.</p>
+  <h2 id="st">Impostazioni</h2><p>Le chiavi restano salvate solo in questo browser e vengono inviate soltanto a Claude e al servizio vocale che scegli.</p>
   <h3>Mente</h3>
   <label>Chiave API di Claude<input id="f_claudeKey" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
   <p>Si crea su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. Consuma credito API, separato dall'abbonamento Claude.</p>
   <label>Modello<select id="f_model"><option value="claude-haiku-5-5">Claude Haiku 5.5, il più economico</option><option value="claude-sonnet-5-6">Claude Sonnet 5.6, più capace</option><option value="claude-opus-5-6">Claude Opus 5.6, il più intelligente</option></select></label>
   <h3>Voce</h3>
+  <label>Servizio<select id="f_voiceProvider"><option value="google">Google Chirp 3 HD, gratis fino a 1 milione di caratteri al mese</option><option value="eleven">ElevenLabs, la più espressiva</option><option value="device">Voce del dispositivo, gratis</option></select></label>
+  <div id="g_google">
+  <label>Chiave API di Google<input id="f_googleKey" type="password" autocomplete="off" placeholder="AIza…"></label>
+  <ol class="how"><li><a href="https://console.cloud.google.com/apis/library/texttospeech.googleapis.com" target="_blank" rel="noopener">Attiva Cloud Text-to-Speech</a>. Google chiede una carta e addebita solo ciò che supera la soglia gratuita.</li><li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Crea una chiave API</a>.</li><li>Nella chiave, limita i siti web a <code>https://mizioromano.github.io/*</code> e le API a Cloud Text-to-Speech API.</li></ol>
+  <div class="pick"><label>Voce<select id="f_googleVoice"></select></label><button type="button" id="previewG">Ascolta</button></div><p id="googleNote" role="status" style="margin-top:6px"></p><p id="usage"></p>
+  </div>
+  <div id="g_eleven">
   <label>Chiave API di ElevenLabs<input id="f_elevenKey" type="password" autocomplete="off"></label>
   <p>Si crea su <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a>. Senza chiave parla con la voce del dispositivo, se c'è.</p>
   <div class="pick"><label>Voce<select id="f_voiceId" disabled></select></label><button type="button" id="preview">Ascolta</button></div><p id="voiceNote" style="margin-top:6px">Inserisci la chiave per vedere le voci.</p>
   <label>Tipo di voce<select id="f_voiceModel"><option value="eleven_v4_turbo">Veloce ed espressiva (v4 Turbo)</option><option value="eleven_v3_conversational">Molto espressiva (v3 Conversational)</option><option value="eleven_flash_v2_5">Più rapida (Flash v2.5)</option></select></label>
+  </div>
   <h3>Carattere e aspetto</h3>
   <label>Nome<input id="f_name" maxlength="24"></label>
   <label>Come vuoi che sia<textarea id="f_style" rows="3" placeholder="Per esempio: più ironica, mi dà del tu, ama il jazz"></textarea></label>

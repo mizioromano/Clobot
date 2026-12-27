@@ -3,12 +3,13 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {Avatar,STATE_COLORS} from './avatar.js';
 import {Brain,Splitter,explain} from './brain.js';
-import {Voice,Ears,listVoices} from './voice.js';
+import {Voice,Ears,listVoices,googleSpeech,googleUsage,GOOGLE_VOICES} from './voice.js';
 
 const $=id=>document.getElementById(id),CFG='clobot.config';
-const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-haiku-5-5',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true},JSON.parse(localStorage.getItem(CFG)||'{}'));
+const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-haiku-5-5',voiceProvider:'',googleKey:'',googleVoice:'Sulafat',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true},JSON.parse(localStorage.getItem(CFG)||'{}'));
 // chi aveva già salvato le impostazioni con il vecchio modello di base passa a Haiku una volta sola
 if(!cfg.haikuDefault){cfg.model='claude-haiku-5-5';cfg.haikuDefault=true;if(localStorage.getItem(CFG))localStorage.setItem(CFG,JSON.stringify(cfg));}
+cfg.voiceProvider||=cfg.elevenKey?'eleven':'google';
 const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
 
 // ---------- scena ----------
@@ -116,8 +117,11 @@ renderer.setAnimationLoop(()=>{
 $('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()=>toggleMic();
 $('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
 $('stop').onclick=()=>interrupt();
-const dlg=$('settings'),F=['name','style','claudeKey','model','elevenKey','voiceModel','lang'];
-$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;dlg.showModal();if(cfg.elevenKey)loadVoices()};
+const dlg=$('settings'),F=['name','style','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
+$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;showProvider();$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();if(cfg.elevenKey)loadVoices()};
+$('f_googleVoice').replaceChildren(...GOOGLE_VOICES.map(([n,d])=>new Option(`${n}, ${d}`,n)));
+function showProvider(){const v=$('f_voiceProvider').value;$('g_google').hidden=v!=='google';$('g_eleven').hidden=v!=='eleven'}
+$('f_voiceProvider').onchange=showProvider;
 let voices=[];
 async function loadVoices(){
   const key=$('f_elevenKey').value.trim(),sel=$('f_voiceId');if(!key){$('voiceNote').textContent='Inserisci la chiave per vedere le voci.';return}
@@ -127,8 +131,15 @@ async function loadVoices(){
 }
 $('f_elevenKey').onchange=loadVoices;let prev;$('preview').onclick=()=>{const v=voices.find(v=>v.id===$('f_voiceId').value);prev?.pause();if(v?.preview){prev=new Audio(v.preview);prev.play()}};
 $('forget').onclick=()=>{brain.forget();$('forget').textContent='Memoria cancellata'};
-dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;for(const k of F)cfg[k]=$('f_'+k).value.trim();cfg.name||='Clo';if($('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;save();voice.broken=false;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('')});
-function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(cfg.claudeKey&&cfg.elevenKey&&cfg.voiceId)}
+$('previewG').onclick=async()=>{
+  const key=$('f_googleKey').value.trim(),out=$('googleNote');if(!key){out.textContent='Inserisci prima la chiave.';return}
+  voice.unlock();out.textContent='Preparo la voce…';
+  try{const d=await googleSpeech({key,voice:$('f_googleVoice').value,lang:'it-IT',text:`Ciao, sono ${$('f_name').value.trim()||'Clo'}. Vieni più vicino, ho voglia di parlare con te.`});
+    prev?.pause();const b=voice.ctx.createBuffer(1,d.length,24000);b.copyToChannel(d,0);const s=voice.ctx.createBufferSource();s.buffer=b;s.connect(voice.ctx.destination);s.start();prev={pause:()=>{try{s.stop()}catch{}}};out.textContent='La chiave funziona.';}
+  catch(e){out.textContent='Non funziona: '+e.message}
+};
+dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;for(const k of F)cfg[k]=$('f_'+k).value.trim();cfg.name||='Clo';if($('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;save();voice.brokenUntil=0;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('')});
+function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(cfg.claudeKey&&(cfg.voiceProvider==='device'||voice.remote))}
 $('setup').onclick=()=>$('open').click();
 
 apply();setState('idle');syncMic();
