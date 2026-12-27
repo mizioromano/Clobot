@@ -214,7 +214,7 @@ for s in ('Left', 'Right'): WT[:, bi[s+'Foot']] += WT[:, bi[s+'ToeBase']]; WT[:,
 # ---- pelle: via ciò che è coperto da abito, culotte e scarpe ----
 m = flatB*[1, 1, 1]; m[:, 0] = np.abs(m[:, 0]); cov = (dress_field(B) > .014) & (B[:, 1] > .95) & (np.abs(B[:, 0]) < .3) & (B[:, 1] < 1.41) & (arm_w < .9)
 cov |= (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .825) & (B[:, 1] < 1.13) | (foot & (shoe_field(m) > .003) & (m[:, 1] < .08))
-keep = ~cov[tri0].all(1); face = (B[tri0][:, :, 1] > 1.462).all(1) & ((B[tri0][:, :, 1] > 1.54) | (np.abs(B[tri0][:, :, 0]) < .085)).all(1)
+keep = ~cov[tri0].all(1); face = (B[tri0][:, :, 1] > 1.502).all(1)
 half = len(quads); mp = np.array([list(q.vertices) for q in hu.data.polygons if len(q.vertices) == 3]); have = set(map(tuple, np.sort(ids[mp], 1))); isin = np.array([tuple(sorted(t)) in have for t in tri0]); alt = np.array([tuple(sorted((q[0], q[1], q[3]))) in have and tuple(sorted((q[1], q[2], q[3]))) in have for q in quads])
 fq = face[:half] & face[half:] & (isin[:half] & isin[half:] | alt); print('quadrati del volto', fq.sum()); volto = np.zeros(NB, 'f4'); volto[quads[fq].ravel()] = 1; keep &= ~np.concatenate([fq, fq])           # la testa sta in head.glb
 def pieghe(p):                                          # stoffa tesa: piegoline che partono da vita e fianchi, più fitte ai lati
@@ -236,7 +236,7 @@ def part(name, p, t, w, n=None, uv=None):
     print(name, len(p), len(t))
 out['dress_e'] = orlo.astype('f4'); part('skin', sk['p'], sk['t'], sk['w'], sk['n'], sk['uv']); part('dress', cp, orient(cp, ct), cw); part('skirt', SP, orient(SP, ST), SW); part('shorts', hp, orient(hp, ht), hw); part('shoes', shoeP, shoeT, shoeW)
 # corpo intero, per collo del volto, texture e appoggio dei capelli
-np.savez_compressed(OUT, bones=np.array(BN), joints=json.dumps(JO), ground=GY, base_p=B.astype('f4'), base_n=N.astype('f4'), base_w=WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'), full_t=tri0.astype('u4'), full_uv=T[triT].astype('f4'), **out)
+np.savez_compressed(OUT, bones=np.array(BN), joints=json.dumps(JO), ground=GY, base_p=B.astype('f4'), base_volto=volto, base_n=N.astype('f4'), base_w=WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'), full_t=tri0.astype('u4'), full_uv=T[triT].astype('f4'), **out)
 # stessi dati in un file semplice da leggere con Node
 arr = {k: v for k, v in out.items()}; arr['base_p'] = B.astype('f4'); arr['base_volto'] = volto; arr['base_w'] = WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'); head, blob = {}, b''
 for k, v in arr.items(): v = np.ascontiguousarray(v); blob += b'\0'*(-len(blob) % 4); head[k] = [v.dtype.str[1:], list(v.shape), len(blob)]; blob += v.tobytes()

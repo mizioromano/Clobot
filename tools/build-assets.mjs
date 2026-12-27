@@ -1,8 +1,8 @@
-// Prepara i modelli 3D: volto e corpo umani (MakeHuman/MPFB, CC0) sullo scheletro animato di X Bot (Mixamo).
+// Prepara i modelli 3D: volto (ICT-FaceKit, MIT) e corpo (MakeHuman/MPFB, CC0) umani sullo scheletro animato di X Bot (Mixamo).
 // Uso: node tools/build-assets.mjs <volto.glb, da volto_blender.py> <Xbot.glb> <corpo.bin, da corpo_blender.py> <cartella-uscita>
 import {NodeIO} from '@gltf-transform/core';
 import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
-import {prune,dedup,sparse} from '@gltf-transform/functions';
+import {prune,dedup,sparse,weld} from '@gltf-transform/functions';
 import sharp from 'sharp';
 import fs from 'fs';
 import {Vector3,Quaternion,Matrix4} from 'three';
@@ -17,22 +17,6 @@ function ombreDi(nome,pos){const P=ombra(nome+'_p'),A=ombra(nome),M=new Map(),ke
 const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);
 fs.mkdirSync(out,{recursive:true});
 
-// Tiene solo i triangoli accettati da keep(i) e ricompatta tutti gli attributi
-function filterPrimitive(doc,prim,keep){
-  const idx=prim.getIndices().getArray(),map=new Map(),ni=[];
-  for(let i=0;i<idx.length;i+=3){
-    if(!(keep(idx[i])&&keep(idx[i+1])&&keep(idx[i+2])))continue;
-    for(let k=0;k<3;k++){const v=idx[i+k];if(!map.has(v))map.set(v,map.size);ni.push(map.get(v));}
-  }
-  const old=[...map.keys()],buf=doc.getRoot().listBuffers()[0];
-  const remap=a=>{const n=a.getElementSize(),s=a.getArray(),r=new s.constructor(old.length*n);
-    old.forEach((o,j)=>{for(let k=0;k<n;k++)r[j*n+k]=s[o*n+k]});
-    return doc.createAccessor(a.getName()).setType(a.getType()).setArray(r).setNormalized(a.getNormalized()).setBuffer(buf)};
-  for(const s of prim.listSemantics())prim.setAttribute(s,remap(prim.getAttribute(s)));
-  for(const t of prim.listTargets())for(const s of t.listSemantics())t.setAttribute(s,remap(t.getAttribute(s)));
-  prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(ni)).setBuffer(buf));
-}
-
 // ---------- testa ----------
 {
   const doc=await io.read(headSrc),root=doc.getRoot();
@@ -45,14 +29,15 @@ function filterPrimitive(doc,prim,keep){
     for(const p of n.getMesh().listPrimitives()){
       p.setAttribute('JOINTS_0',null).setAttribute('WEIGHTS_0',null);
       for(const t of p.listTargets()){t.setAttribute('NORMAL',null);t.setAttribute('TANGENT',null);
-        const a=t.getAttribute('POSITION').getArray();for(let i=0;i<a.length;i++)if(Math.abs(a[i])<2e-5)a[i]=0;}
+        const a=t.getAttribute('POSITION').getArray();for(let i=0;i<a.length;i++)if(Math.abs(a[i])<2e-4)a[i]=0;let c=0;for(let i=0;i<a.length;i+=3)c+=!!(a[i]||a[i+1]||a[i+2]);
+        if(c*6>a.length)t.getAttribute('POSITION').setArray(Int16Array.from(a,x=>Math.round(x*32767))).setNormalized(true)}   // quelli con pochi vertici restano sparsi
+      if(n.getName()!=='hair'){   // Blender separa i vertici per differenze minime di normale: una sola normale per punto, poi weld li riunisce
+        const P=p.getAttribute('POSITION').getArray(),N=p.getAttribute('NORMAL').getArray(),M=new Map(),key=i=>P[i]+','+P[i+1]+','+P[i+2];
+        for(let i=0;i<P.length;i+=3){const k=key(i),v=M.get(k)||[0,0,0];for(let j=0;j<3;j++)v[j]+=N[i+j];M.set(k,v)}
+        for(let i=0;i<P.length;i+=3){const v=M.get(key(i)),l=Math.hypot(...v)||1;for(let j=0;j<3;j++)N[i+j]=v[j]/l}}
       const ao=nome=>p.setAttribute('_AO',doc.createAccessor().setType('SCALAR').setNormalized(true).setArray(u8(ombreDi(nome,p.getAttribute('POSITION').getArray()))).setBuffer(root.listBuffers()[0]));
       if(n.getName()==='hair')ao('hair');
-      if(n.getName()==='lashes'){const P=p.getAttribute('POSITION').getArray(),E=root.listNodes().find(x=>/high-poly|^eyes$/.test(x.getName())).getMesh().listPrimitives()[0].getAttribute('POSITION').getArray();let y=0;for(let i=1;i<E.length;i+=3)y+=E[i]*3/E.length;filterPrimitive(doc,p,i=>P[i*3+1]>y-.0045)}   // sotto poche ciglia
       if(n.getName()==='face'){const pos=p.getAttribute('POSITION').getArray();
-        // sul collo tiene proprio i triangoli che al corpo mancano
-        const P0=arr('base_p'),BV=arr('base_volto'),zona=[];for(let i=0;i<BV.length;i++)if(P0[i*3+1]>1.38&&P0[i*3+1]<1.58&&Math.abs(P0[i*3])<.14)zona.push(i);
-        filterPrimitive(doc,p,i=>{const x=pos[i*3],y=pos[i*3+1],z=pos[i*3+2];if(y>1.55)return true;if(y<1.40||Math.abs(x)>.12)return false;let b=0,d=9;for(const j of zona){const e=(P0[j*3]-x)**2+(P0[j*3+1]-y)**2+(P0[j*3+2]-z)**2;if(e<d){d=e;b=j}}return BV[b]>0});
         // pesi di testa, collo e petto presi dal corpo, così il collo si piega senza fessure
         const bp=arr('base_p'),bw=arr('base_w'),q=p.getAttribute('POSITION').getArray(),W=new Float32Array(q.length),near=[];
         for(let i=0;i<bp.length/3;i++)if(bp[i*3+1]>1.40&&Math.abs(bp[i*3])<.12)near.push(i);
@@ -84,13 +69,15 @@ function filterPrimitive(doc,prim,keep){
       }
       await sharp(em,{raw:{width:1024,height:1024,channels:3}}).resize(512,512).webp({quality:85}).toFile(out+'/iris.webp');
       img=sharp(data,{raw:{width:1024,height:1024,channels:4}});
-    }else if(/skinned/.test(name))img=img.removeAlpha().resize(2048,2048);
+    }else if(/volto_pelle/.test(name))img=img.removeAlpha();
+    else if(/ciglia/.test(name))img=img.resize(1024,256);
     else if(/capelli/.test(name))img=img.resize(1024,512);
-    else img=img.removeAlpha().resize(256,256);
+    else img=img.removeAlpha();
     t.setImage(await img.webp({quality:88}).toBuffer()).setMimeType('image/webp');
   }
   doc.createExtension(ALL_EXTENSIONS.find(e=>e.EXTENSION_NAME==='EXT_texture_webp')).setRequired(true);
-  await doc.transform(prune(),dedup(),sparse({ratio:.5}));
+  doc.createExtension(ALL_EXTENSIONS.find(e=>e.EXTENSION_NAME==='KHR_mesh_quantization')).setRequired(true);   // gli spostamenti delle espressioni in interi: metà del peso, passo di 0,03 mm
+  await doc.transform(prune(),weld(),dedup(),sparse({ratio:.5}));
   await io.write(out+'/head.glb',doc);
 }
 // ---------- corpo ----------
@@ -131,7 +118,7 @@ function filterPrimitive(doc,prim,keep){
   skin.setInverseBindMatrices(acc(ib,'MAT4'));
   for(const m of ['skin','dress','skirt','shorts','shoes']){
     const pr=doc.createPrimitive().setIndices(acc(arr(m+'_t'),'SCALAR')).setAttribute('POSITION',acc(arr(m+'_p'),'VEC3')).setAttribute('NORMAL',acc(arr(m+'_n'),'VEC3')).setAttribute('JOINTS_0',acc(arr(m+'_j'),'VEC4')).setAttribute('WEIGHTS_0',acc(arr(m+'_w'),'VEC4')).setMaterial(doc.createMaterial(m));
-    if(m==='skin'){const uv=arr('skin_uv');for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i];pr.setAttribute('TEXCOORD_0',acc(uv,'VEC2'))}
+    if(m==='skin'){doc.createExtension(ALL_EXTENSIONS.find(e=>e.EXTENSION_NAME==='EXT_texture_webp')).setRequired(true);pr.getMaterial().setBaseColorTexture(doc.createTexture('pelle').setMimeType('image/webp').setImage(await sharp(headSrc.replace('.glb','_corpo.png')).removeAlpha().resize(2048,2048).webp({quality:88}).toBuffer()));const uv=arr('skin_uv');for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i];pr.setAttribute('TEXCOORD_0',acc(uv,'VEC2'))}
     if(m!=='shorts')pr.setAttribute('_AO',acc(u8(ombra(m)),'SCALAR').setNormalized(true));
     if(m==='dress')pr.setAttribute('_ORLO',acc(u8(arr('dress_e').map(x=>x/.05)),'SCALAR').setNormalized(true));
     root.listScenes()[0].addChild(doc.createNode(m).setMesh(doc.createMesh(m).addPrimitive(pr)).setSkin(skin));

@@ -29,6 +29,8 @@ def salva(path, parti, volto, capelli):
     nuda = bvh([parti['skin'], parti['shoes'], volto]); ris = {}      # l'ombra dell'abito sulla pelle la fa la luce vera
     for k, (p, n, t) in dict(parti, face=volto, hair=capelli).items():
         ris[k] = occlusione(p, n, [(nuda, 1), (chioma, .55)] if k in ('skin', 'face') else T if k != 'hair' else [(corpo, .8), (chioma, .30)], .22 if k != 'hair' else .10, D).astype('f4')
+    e = np.vstack([volto[2][:, [0, 1]], volto[2][:, [1, 2]], volto[2][:, [2, 0]]]); e = np.vstack([e, e[:, ::-1]]); g = np.maximum(np.bincount(e[:, 0], minlength=len(volto[0])), 1)
+    for _ in range(10): ris['face'] = (.5*ris['face']+.5*np.bincount(e[:, 0], ris['face'][e[:, 1]], len(volto[0]))/g).astype('f4')      # sul viso l'ombra dei capelli sfuma, senza dentelli
     for k in ('dress', 'skirt'): y = parti[k][0][:, 1]; ris[k] = np.where((y > .98) & (y < 1.1), np.maximum(ris[k], .82), ris[k]).astype('f4')   # doppio strato in vita
     ris['face_p'], ris['hair_p'] = volto[0].astype('f4'), capelli[0].astype('f4'); head, blob = {}, b''
     for k, v in ris.items(): head[k] = [v.dtype.str[1:], list(v.shape), len(blob)]; blob += np.ascontiguousarray(v).tobytes()
