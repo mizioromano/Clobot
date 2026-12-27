@@ -62,7 +62,7 @@ export function parseBody(text){
   return phases.length?{phases,repeat,hold}:null;
 }
 const neutral=()=>({n:Object.fromEntries(Object.keys(NUM).map(k=>[k,0])),head:0,arm:{},palm:{},fingers:{},leg:{}});
-const copy=p=>({n:{...p.n},head:p.head,arm:{...p.arm},palm:{...p.palm},fingers:{...p.fingers},leg:{...p.leg}});
+const copy=p=>({seat:p.seat,n:{...p.n},head:p.head,arm:{...p.arm},palm:{...p.palm},fingers:{...p.fingers},leg:{...p.leg}});
 // Le parti non nominate restano come nella fase prima
 function nextPose(prev,set){
   if(set.riposo)return neutral();const p=copy(prev);
@@ -98,25 +98,35 @@ export class Body{
     if(!append)this.queue=[];this.start(cmd);
   }
   start(cmd){
-    const poses=[];let p=this.held?this.to:neutral();
-    for(let r=0;r<cmd.repeat;r++)for(const ph of cmd.phases){p=nextPose(p,ph.set);poses.push({...ph,pose:p})}
-    if(!cmd.hold)poses.push({t:.8,wait:0,step:{},pose:neutral(),end:true});
+    // da seduta i gesti non la fanno alzare; gambe, passi e bacino sì
+    if(this.home&&cmd.phases.some(h=>Object.keys(h.step).length||Object.keys(h.set).some(k=>/^(leg|shin|bacino|piedi|inclina)/.test(k)))){this.home=null;this.held=false}
+    const poses=[];let p=this.held?this.to:this.base();
+    for(let r=0;r<cmd.repeat;r++)for(const ph of cmd.phases){p=ph.set.riposo?this.base():nextPose(p,ph.set);poses.push({...ph,pose:p})}
+    if(!cmd.hold)poses.push({t:.8,wait:0,step:{},pose:this.base(),end:true});
     this.snapshot();this.seq=poses;this.i=0;this.time=0;this.held=false;this.enter();
   }
+  base(){return this.home?copy(this.home):neutral()}
+  // Si siede: h altezza della seduta e back distanza del bacino dietro ai piedi, in metri. Resta seduta finché non cammina o si alza
+  sit(h,back){
+    const s=this.root.scale.x,p=neutral();p.n.bacinogiu=clamp((this.bind.Hips.p.y-h/s-.12)*100,5,75);p.n.bacinoavanti=-clamp(back/s*100,20,75);p.n.bustochina=2;p.seat=1;
+    for(const q of ['dx','sx'])p.arm[q]={point:'coscia'};
+    this.snapshot();this.queue=[];this.home=p;this.seq=[{t:1.4,wait:0,step:{},pose:copy(p),end:true,arc:30}];this.i=0;this.time=0;this.held=false;this.enter();
+  }
+  rise(){if(!this.home)return;this.snapshot();this.queue=[];this.home=null;this.rising=true;this.seq=[{t:1.2,wait:0,step:{},pose:neutral(),end:true,arc:30}];this.i=0;this.time=0;this.held=false;this.enter()}
   // in posa con le gambe, girata o in movimento: non deve voltarsi da sola verso la persona
   get still(){return this.active&&(!!this.seq||Math.abs(this.yaw)>.3||this.grounded)}
   get grounded(){const p=this.to;return !!(p.leg.dx||p.leg.sx||p.n.inclina||p.n.inclinalato||p.n.bacinogiu>12)}
   // torna alla posa naturale
-  stop(now=false){this.queue=[];if(now){this.seq=null;this.held=false;this.from=this.to=neutral();this.cur=neutral().n;this.head=0;this.last=null;this.yaw=0;return}
-    if(!this.active)return;this.snapshot();this.seq=[{t:.6,wait:0,step:{},pose:neutral(),end:true}];this.i=0;this.time=0;this.held=false;this.enter();}
+  stop(now=false){this.queue=[];if(now){this.home=null;this.lap=0;this.rising=false;this.seq=null;this.held=false;this.from=this.to=neutral();this.cur=neutral().n;this.head=0;this.last=null;this.yaw=0;return}
+    if(!this.active)return;this.snapshot();this.seq=[{t:.6,wait:0,step:{},pose:this.base(),end:true}];this.i=0;this.time=0;this.held=false;this.enter();}
   // fotografa la posa attuale, così un comando nuovo parte da dov'è
   snapshot(){
-    const f=neutral();f.n={...this.cur};f.head=this.head;for(const k of ['inclina','inclinalato'])f.n[k]-=360*Math.round(f.n[k]/360);
-    f.ground=this.ground||0;if(this.last)for(const s of ['dx','sx']){f.arm[s]={raw:this.last.arm[s]};f.fingers[s]={raw:this.last.fingers[s]};f.leg[s]={raw:this.last.leg[s]}}
+    const f=neutral();f.n={...this.cur};f.head=this.head;f.seat=this.lap;for(const k of ['inclina','inclinalato'])f.n[k]-=360*Math.round(f.n[k]/360);
+    f.ground=this.ground||0;if(this.last)for(const s of ['dx','sx']){f.arm[s]={raw:this.last.arm[s]};f.fingers[s]={raw:this.last.fingers[s]};if(this.from?.leg[s]||this.to?.leg[s])f.leg[s]={raw:this.last.leg[s]}}   // un piede a terra resta a terra
     this.from=f;
   }
   enter(){
-    const ph=this.seq[this.i];this.to=ph.pose;this.done={gira:0,avanti:0,lato:0};
+    const ph=this.seq[this.i];this.to=ph.pose;this.arc=ph.arc||0;this.done={gira:0,avanti:0,lato:0};
     this.goal={gira:ph.step.gira||0,avanti:ph.step.avanti||0,lato:ph.step.lato||0};
     if(ph.end){this.yaw-=2*Math.PI*Math.round(this.yaw/(2*Math.PI));this.goal.gira=THREE.MathUtils.radToDeg(this.yaw)}
     this.salto=(ph.step.salto||0)/100;const move=Math.max(Math.abs(this.goal.avanti),Math.abs(this.goal.lato))/35,turn=Math.abs(this.goal.gira)/75;
@@ -128,7 +138,7 @@ export class Body{
     if(this.time>=this.dur+ph.wait){
       this.travel(1);const over=this.time-this.dur-ph.wait;
       if(this.i+1<this.seq.length){this.from=this.to;this.i++;this.time=Math.min(over,.05);this.enter()}
-      else{this.seq=null;this.held=!ph.end;this.from=this.to;this.salto=0;if(ph.end){this.yaw=0;this.held=false}if(this.queue.length)this.start(this.queue.shift())}
+      else{this.seq=null;this.held=!ph.end||!!this.home;this.rising=false;this.from=this.to;this.salto=0;if(ph.end)this.yaw=0;if(this.queue.length)this.start(this.queue.shift())}
     }
     if(!this.seq)return 1;const k=clamp(this.time/this.dur,0,1);this.travel(this.salto?k:smooth(k));return k;
   }
@@ -198,8 +208,11 @@ export class Body{
     const n=this.legNames(s),sg=SIDES[s][1],d0=V(0,-1,0),b0=V(0,0,1);let th,sh,pole;
     if(spec.th){th=spec.th.clone().applyQuaternion(this.R);sh=(spec.sh||spec.th).clone().applyQuaternion(this.R);
       const bend=sh.clone().addScaledVector(th,-sh.dot(th));pole=bend.lengthSq()>.01?bend.negate():V(0,Math.max(0,spec.th.z)*1.2,spec.th.z<-.3?-.0+.4:1).applyQuaternion(this.R);}
-    else{pole=V(sg*(.12+foot.wide*1.6),0,1);[th,sh]=this.limb([n[0],n[1]],[n[1],n[2]],this.pos(n[0]),foot.p,pole)}
-    const hinge=V().crossVectors(th,pole);if(hinge.lengthSq()<1e-5)hinge.copy(X).negate();hinge.normalize();
+    else{pole=V(sg*(lerp(.12,-.11,this.lap||0)+foot.wide*1.6),0,1);[th,sh]=this.limb([n[0],n[1]],[n[1],n[2]],this.pos(n[0]),foot.p,pole)}
+    const hinge=V().crossVectors(th,pole);
+    // ginocchio molto piegato: l'asse vero è quello fra coscia e stinco, altrimenti la coscia si torce
+    if(!spec.th){const h=V().crossVectors(sh,th),w=smooth(clamp((h.length()-.15)/.35,0,1));if(w)hinge.normalize().multiplyScalar(1-w).addScaledVector(h.normalize(),w)}
+    if(hinge.lengthSq()<1e-5)hinge.copy(X).negate();hinge.normalize();
     this.orient(n[0],th,V().crossVectors(hinge,th),d0,b0);this.orient(n[1],sh,V().crossVectors(hinge,sh),d0,b0);
     if(spec.th)this.B[n[2]].quaternion.copy(this.localBind(n[2])).multiply(Q().setFromAxisAngle(X,-rad(0)));else this.setQuat(n[2],foot.q);
     this.B[n[2]].updateWorldMatrix(false,true);return this.read(n);
@@ -207,7 +220,7 @@ export class Body{
   // Chiamata dopo l'animazione di base; walk: peso della camminata, eye: occhi della persona
   apply(dt,walk,eye){
     const lin=this.advance(dt),k=smooth(lin),A=this.from,B=this.to,c=this.cur;
-    for(const key in c)c[key]=lerp(A.n[key],B.n[key],k);this.head=lerp(A.head,B.head,k);
+    for(const key in c)c[key]=lerp(A.n[key],B.n[key],k);this.head=lerp(A.head,B.head,k);this.lap=lerp(A.seat||0,B.seat||0,k);if(this.arc&&this.seq)c.bustochina+=this.arc*Math.sin(Math.PI*k);   // il busto va avanti mentre si siede o si alza
     this.D=Q();if(!this.active&&!this.last){return}if(!this.active)this.last=null;
     this.frame();this.eye=eye.clone().applyMatrix4(this.inv);const W=1-walk;
     const base={};for(const s of ['dx','sx'])base[s]={arm:this.read(this.armNames(s)),fing:this.read(this.fingerNames(s)),leg:this.read(this.legNames(s)),foot:this.pos(this.legNames(s)[2]),fq:this.quat(this.legNames(s)[2])};

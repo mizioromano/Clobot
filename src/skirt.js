@@ -25,7 +25,8 @@ export class Skirt{
     for(let i=0;i<N;i++){const dx=P.getX(i)-this.S[i*3],dy=P.getY(i)-this.S[i*3+1],dz=P.getZ(i)-this.S[i*3+2];for(let k=0;k<3;k++)this.off[i*3+k]=dx*this.F[i*9+k*3]+dy*this.F[i*9+k*3+1]+dz*this.F[i*9+k*3+2]}
     const G=new THREE.BufferGeometry();this.pa=new THREE.BufferAttribute(new Float32Array(P.array),3).setUsage(THREE.DynamicDrawUsage);this.na=new THREE.BufferAttribute(new Float32Array(N*3),3).setUsage(THREE.DynamicDrawUsage);G.setAttribute('position',this.pa);G.setAttribute('normal',this.na);for(const k of ['_ao','_orlo','uv'])if(g.attributes[k])G.setAttribute(k,g.attributes[k]);G.setIndex(g.index);
     this.mesh=new THREE.Mesh(G,mesh.material);this.mesh.name='skirt';this.mesh.frustumCulled=false;this.mesh.castShadow=this.mesh.receiveShadow=true;root.add(this.mesh);mesh.removeFromParent();this.acc=0;this.fresh=true;this.its=7;this.ms=0;
-    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.074,.064],[s+'Leg',s+'Foot',.058,.041],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.080,.080,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.056,.052]);
+    this.capsules=[];for(const s of ['Left','Right'])this.capsules.push([s+'UpLeg',s+'Leg',.074,.064],[s+'Leg',s+'Foot',.058,.041],[s+'ForeArm',s+'Hand',.035,.035]);this.capsules.push(['LeftUpLeg','RightUpLeg',.080,.080,.27],['LeftUpLeg','RightUpLeg',.07,.07],['Hips','Spine',.056,.052],['grembo','',.062,.056]);
+    this.lap=0;   // 1 da seduta: la stoffa si tende da una coscia all'altra
     this.caps=new Float32Array(this.capsules.length*8);this.legs=this.capsules.flatMap((c,i)=>/Leg$/.test(c[0])&&!/UpLeg$/.test(c[1])?[i*8]:[]);this.stuck=new Uint8Array(this.n);this.last=new THREE.Vector3();
   }
   // interpola le particelle e calcola la terna locale (lungo l'orlo, verso il basso, normale)
@@ -39,7 +40,9 @@ export class Skirt{
   goals(){
     for(const i of this.used)this.mats[i].multiplyMatrices(this.sk.bones[i].matrixWorld,this.sk.boneInverses[i]);const G=this.goal,R=this.rest;
     for(let i=0;i<this.n;i++){let x=0,y=0,z=0;const a=R[i*3],b=R[i*3+1],c=R[i*3+2];for(const [j,w] of this.bi[i]){const e=this.mats[j].elements;x+=w*(e[0]*a+e[4]*b+e[8]*c+e[12]);y+=w*(e[1]*a+e[5]*b+e[9]*c+e[13]);z+=w*(e[2]*a+e[6]*b+e[10]*c+e[14])}G[i*3]=x;G[i*3+1]=y;G[i*3+2]=z}
-    const s=this.root.scale.x,K=this.caps;this.capsules.forEach(([a,b,ra,rb,cut=0],i)=>{const A=this.B[a].matrixWorld.elements,Z=this.B[b].matrixWorld.elements,o=i*8;for(let k=0;k<3;k++){const d=(Z[12+k]-A[12+k])*cut;K[o+k]=A[12+k]+d;K[o+3+k]=Z[12+k]-d}K[o+6]=ra*s;K[o+7]=rb*s});
+    const s=this.root.scale.x,K=this.caps;this.capsules.forEach(([a,b,ra,rb,cut=0],i)=>{
+      if(a==='grembo'){const o=i*8,q=['LeftUpLeg','RightUpLeg','LeftLeg','RightLeg'].map(n=>this.B[n].matrixWorld.elements);for(let k=0;k<3;k++){K[o+k]=(q[0][12+k]+q[1][12+k])/2;K[o+3+k]=(q[2][12+k]+q[3][12+k])/2}K[o+6]=ra*s*this.lap;K[o+7]=rb*s*this.lap;return}
+      const A=this.B[a].matrixWorld.elements,Z=this.B[b].matrixWorld.elements,o=i*8;for(let k=0;k<3;k++){const d=(Z[12+k]-A[12+k])*cut;K[o+k]=A[12+k]+d;K[o+3+k]=Z[12+k]-d}K[o+6]=ra*s;K[o+7]=rb*s});
   }
   // Dopo una mossa ampia un lembo può restare dalla parte sbagliata di una gamba: se tra il suo posto e lui c'è una gamba, lo lascia ripassare
   untangle(){
@@ -49,7 +52,7 @@ export class Skirt{
       stuck[i]=hit?12:Math.max(0,stuck[i]-1)}
   }
   step(){
-    const {p,q,goal,n,la,lb,ll,lk,caps}=this,s=this.root.scale.x,g=9.81*STEP*STEP,floor=this.root.position.y+.012;
+    const {p,q,goal,n,la,lb,ll,lk,caps}=this,s=this.root.scale.x,g=9.81*STEP*STEP,floor=this.root.position.y+.012,seat=this.lap>.7?this.seat:null;
     for(let i=0;i<CT;i++)for(let k=0;k<3;k++)p[i*3+k]=q[i*3+k]=goal[i*3+k];
     for(let i=CT;i<n;i++){const t=Math.floor(i/CT)/(CR-1),pull=this.stuck[i]?.16:.10*(1-t)*(1-t)+.03,o=i*3;for(let k=0;k<3;k++){const x=p[o+k];let d=(x-q[o+k])*.965;d=d>.05?.05:d<-.05?-.05:d;q[o+k]=x;p[o+k]=x+d+(goal[o+k]-x)*pull-(k===1?g*.55:0)}}
     for(let it=0;it<this.its;it++){
@@ -57,8 +60,8 @@ export class Skirt{
         p[a]+=dx*f*wa;p[a+1]+=dy*f*wa;p[a+2]+=dz*f*wa;p[b]-=dx*f*wb;p[b+1]-=dy*f*wb;p[b+2]-=dz*f*wb}
       if(it%2===0)for(let i=CT;i<n;i++){if(this.stuck[i])continue;const o=i*3;let x=p[o],y=p[o+1],z=p[o+2];
         for(let c=0;c<caps.length;c+=8){const ax=caps[c],ay=caps[c+1],az=caps[c+2],bx=caps[c+3]-ax,by=caps[c+4]-ay,bz=caps[c+5]-az;let t=((x-ax)*bx+(y-ay)*by+(z-az)*bz)/(bx*bx+by*by+bz*bz);t=t<0?0:t>1?1:t;
-          const dx=x-ax-bx*t,dy=y-ay-by*t,dz=z-az-bz*t,r=caps[c+6]+(caps[c+7]-caps[c+6])*t+.010,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const d=Math.sqrt(d2),k=(r-d)/d;x+=dx*k;y+=dy*k;z+=dz*k;q[o]+=(x-q[o])*.08;q[o+1]+=(y-q[o+1])*.08;q[o+2]+=(z-q[o+2])*.08}}
-        if(y<floor)y=floor;p[o]=x;p[o+1]=y;p[o+2]=z}
+          const dx=x-ax-bx*t,dy=y-ay-by*t,dz=z-az-bz*t,r0=caps[c+6]+(caps[c+7]-caps[c+6])*t,r=r0>.005?r0+.010:0,d2=dx*dx+dy*dy+dz*dz;if(d2<r*r&&d2>1e-9){const d=Math.sqrt(d2),k=(r-d)/d;x+=dx*k;y+=dy*k;z+=dz*k;q[o]+=(x-q[o])*.08;q[o+1]+=(y-q[o+1])*.08;q[o+2]+=(z-q[o+2])*.08}}
+        if(y<floor)y=floor;if(seat&&y<seat[0]&&(x-seat[1])*seat[3]+(z-seat[2])*seat[4]<0)y=seat[0];p[o]=x;p[o+1]=y;p[o+2]=z}
     }
   }
   update(dt){

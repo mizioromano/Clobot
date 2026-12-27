@@ -53,7 +53,7 @@ async function hear(text){
   if(!ready)return;const my=++turn;interrupt(false);voice.unlock();note('');ears.pause();caption(text,'tu');setState('thinking');avatar.heed();
   if(!cfg.claudeKey){for(const s of ['[sorride] Ti ho sentito.','Per risponderti davvero ho bisogno del mio cervello: apri le impostazioni e inserisci la chiave di Claude.'])voice.say(s);voice.finish();return}
   const sp=new Splitter(s=>my===turn&&voice.say(s));
-  try{const r=await brain.ask(text,d=>my===turn&&sp.push(d),placeText());if(my!==turn||r===null)return;sp.end();voice.finish();}
+  try{const r=await brain.ask(text,d=>my===turn&&sp.push(d),placeText(text));if(my!==turn||r===null)return;sp.end();voice.finish();}
   catch(e){if(my!==turn)return;const m=explain(e);note(m);voice.say('[triste] '+m);voice.finish();}
 }
 function interrupt(back=true){brain.abort();voice.stop();if(back){turn++;afterTurn()}}
@@ -63,7 +63,7 @@ voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn
 voice.onError=note;
 // i [corpo] della stessa risposta si accodano, quello di una risposta nuova sostituisce
 let bodyTurn=-1;
-voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(/^siediti\b/.test(t))sitOn(t.slice(8));else if(t==='alzati'){if(avatar.seated)avatar.body.rise();else avatar.body.stop()}else if(t==='mostra')showRoom();else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
 ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
 async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
 function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
@@ -80,7 +80,14 @@ const here=()=>[avatar.root.position.x,avatar.root.position.z],me=()=>{viewer().
 // Con la scansione aggira gli ostacoli, senza va dritta
 function walk(to){const u=me();if(!room.grid){avatar.walkPath([to]);return}const p=room.path(here(),to,u);if(p?.length)avatar.walkPath(p)}
 function goTo(name){const it=room.find(name);if(!it)return;const p=room.pathTo(it,here(),me());if(p?.length)avatar.walkPath(p)}
-function placeText(){if(!renderer.xr.isPresenting||!room.known)return '';const u=me();viewer().getWorldDirection(vd);return room.describe(u,Math.atan2(vd.x,vd.z),here())}
+// Si siede sul mobile chiesto, o sul posto più vicino. Se non c'è, resta in piedi: lo dice a parole il cervello
+function sitOn(name){const it=room.findSeat(name,here()),s=it&&room.grid&&room.seat(it,here(),me());if(!s)return false;avatar.sitOn(s,room.path(here(),[s.x,s.z],me())||[]);return true}
+avatar.onSeat=s=>room.sitting(s);
+let showUntil=0;
+function showRoom(){showUntil=performance.now()+20000;if(!room.names.length)note(room.known?'Dalla scansione non ricevo nessun mobile, solo la forma della stanza. Rifai la scansione dello spazio dalle impostazioni del visore e aggiungi i mobili.':'Non ricevo la scansione della stanza. Controlla che il sito abbia il permesso per i dati spaziali.')}
+// Quello che Claude sa della stanza. Le posizioni servono solo se la persona ne parla
+const WHERE=/\b(dove|dov|destra|sinistra|dietro|davanti|vicin|accanto|stanza|mobil|arred|vedi|vai|sied|sedi)|divan|sedi[ae]|letto|tavol|scrivani|poltron|port[ae]\b|finestr/i;
+function placeText(text=''){if(!renderer.xr.isPresenting)return '';if(!room.known)return 'In questo momento non vedi la stanza e non sai dove siano i mobili.';const u=me();viewer().getWorldDirection(vd);return room.describe(u,Math.atan2(vd.x,vd.z),here(),WHERE.test(text))+(avatar.seated?` Sei seduta: ${avatar.seated.it.name}.`:'')}
 let placed=true,session=null,arAt=0,asked=false;
 async function enterAR(){
   try{
@@ -112,10 +119,11 @@ renderer.setAnimationLoop((time,xrFrame)=>{
   if(!ready){renderer.render(scene,camera);return}
   if(xr&&cfg.room){
     arAt||=time;
-    if(room.update(xrFrame,renderer.xr.getReferenceSpace(),time))floorAt(room.floor);
+    if(room.update(xrFrame,renderer.xr.getReferenceSpace(),time)){floorAt(room.floor);if(avatar.seated)room.sitting(avatar.seated)}
     // si sposta solo se un mobile le sta davvero addosso, non per i piccoli aggiustamenti della scansione
-    if(placed&&room.grid&&!avatar.target&&!avatar.body.active&&moved!==room.sig){moved=room.sig;if(room.grid.blocked(...here())){const e=room.path(here(),here(),me())?.at(-1);if(e&&Math.hypot(e[0]-here()[0],e[1]-here()[1])>.2)walk(here())}}
-    room.feet.value.copy(avatar.root.position);
+    if(placed&&room.grid&&!avatar.target&&!avatar.body.active&&!avatar.seatPlan&&moved!==room.sig){moved=room.sig;if(room.grid.blocked(...here())){const e=room.path(here(),here(),me())?.at(-1);if(e&&Math.hypot(e[0]-here()[0],e[1]-here()[1])>.2)walk(here())}}
+    room.feet.value.copy(avatar.root.position);if(!avatar.seated&&!avatar.body.active&&room.reach.value>.2)room.sitting(null);
+    room.lines.visible=cfg.outline||time<showUntil;
     if(!room.known&&!asked&&time-arAt>9000&&state!=='speaking'){asked=true;note('Non ricevo la scansione della stanza. Controlla che il sito abbia il permesso per i dati spaziali.')}
   }
   // aspetta un attimo la scansione, così non compare dentro un mobile
@@ -128,7 +136,7 @@ renderer.setAnimationLoop((time,xrFrame)=>{
   if(xr&&placed){
     cam.getWorldPosition(vp);sub.visible=cfg.subs&&(line||state!=='speaking')&&!document.body.classList.contains('overlay');
     vd.copy(vp).sub(avatar.root.position).setY(0).normalize();
-    sub.position.lerp(pt.copy(avatar.root.position).add(vh.set(vd.x*.32,.92,vd.z*.32)),1-Math.exp(-dt*6));sub.lookAt(vp);
+    sub.position.lerp(pt.copy(avatar.root.position).add(vh.set(vd.x*.32,avatar.seated?.42:.92,vd.z*.32)),1-Math.exp(-dt*6));sub.lookAt(vp);
     reticle.visible=false;for(const c of hands)if(c.userData.src?.targetRayMode==='tracked-pointer'&&aim(c)==='pavimento'){reticle.position.copy(pt).setY(.006-floor.constant);reticle.visible=true}
   }
   renderer.render(scene,camera);
