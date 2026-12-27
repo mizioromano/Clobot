@@ -2,7 +2,7 @@
 
 Androide in realtà aumentata per Quest 3: ascolta, ragiona con Claude e risponde a voce.
 
-Sito: https://mizioromano.github.io/clobot/
+Sito: https://mizioromano.github.io/Clobot/
 
 ## Come funziona
 
@@ -23,3 +23,7 @@ Claude Opus 5.6 richiede che Anthropic conservi i dati per 30 giorni.
 - Volto e capelli: `mpfb.glb` dal progetto [TalkingHead](https://github.com/met4citizen/TalkingHead), creato con MPFB, licenza CC0, qui rimodellato.
 - Corpo e animazioni: X Bot di Adobe Mixamo, dagli esempi di [three.js](https://github.com/mrdoob/three.js), senza la testa originale. Valgono le condizioni d'uso di Mixamo.
 - Si rigenerano con `npm run assets -- mpfb.glb Xbot.glb assets`.
+
+## Pubblicazione
+
+GitHub Pages serve il ramo `gh-pages`. Dopo un push su `main`: `git push origin main:gh-pages`.
