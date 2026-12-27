@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {Body,parseBody} from './body.js';
 
 const {clamp,lerp,damp}=THREE.MathUtils;
 const X=new THREE.Vector3(1,0,0),Y=new THREE.Vector3(0,1,0),Z=new THREE.Vector3(0,0,1);
@@ -57,6 +58,7 @@ export class Avatar{
     if(this.hair)this.hair=this.skinHair(this.hair);
     this.bones.Head.attach(h);
     this.addCore();
+    this.body=new Body(this.root,this.bones);
     // animazioni
     this.mixer=new THREE.AnimationMixer(body.scene);const clip=n=>body.animations.find(a=>a.name===n);
     this.idle=this.mixer.clipAction(clip('idle'));this.walk=this.mixer.clipAction(clip('walk'));
@@ -137,10 +139,14 @@ export class Avatar{
     else if(n==='occhiolino')this.wink=1;
     else this.setExpression(n);
   }
+  // Movimento composto dal cervello, per esempio "corpo braccia=su pausa=1"
+  move(text,append){const c=parseBody(text);if(c){this.waveT=-1;this.body.play(c,append)}return !!c}
   playAdd(n){const a=this.adds[n];a.reset();a.setEffectiveWeight(1);a.play();}
   walkTo(p){this.walkPath([[p.x,p.z]]);}
   // Percorre una serie di punti [x,z]
-  walkPath(pts){this.path=pts.map(q=>new THREE.Vector3(q[0],this.root.position.y,q[1]));this.target=this.path.shift()||null;}
+  walkPath(pts){
+    const b=this.body;if(b?.active){this.yaw+=b.yaw;b.yaw=0;if(b.moving||b.grounded)b.stop()}   // prima si rialza
+    this.path=pts.map(q=>new THREE.Vector3(q[0],this.root.position.y,q[1]));this.target=this.path.shift()||null;}
   place(p,yaw){this.root.position.copy(p);this.yaw=yaw;this.root.rotation.y=yaw;this.target=null;this.path=null;}
   reveal(){this.u.uReveal.value=this.root.position.y-.05;this.revealing=true;}
   headWorld(v){return this.bones.Head.getWorldPosition(v)}
@@ -160,9 +166,10 @@ export class Avatar{
       else{want=Math.atan2(v2.x,v2.z);rate=6;const facing=Math.cos(angDiff(want,this.yaw));ww=more?1:clamp(d*2.5,.35,1);if(facing<.6)ww*=.35;
         const sp=1.35*this.walkW*Math.max(0,facing);v2.set(Math.sin(this.yaw),0,Math.cos(this.yaw));p.addScaledVector(v2,Math.min(d,sp*dt));}}
     const off=angDiff(want,this.yaw);
-    if(this.target||Math.abs(off)>.6)this.turning=true;if(Math.abs(off)<.05)this.turning=false;
+    if(this.body.still&&!this.target)this.turning=false;
+    else if(this.target||Math.abs(off)>.6)this.turning=true;if(Math.abs(off)<.05)this.turning=false;
     if(this.turning)this.yaw+=clamp(off,-1,1)*(1-Math.exp(-dt*rate));
-    this.root.rotation.y=this.yaw;
+    this.root.rotation.y=this.yaw+this.body.yaw;
     this.walkW=damp(this.walkW,ww,6,dt);this.walk.setEffectiveWeight(this.walkW);this.idle.setEffectiveWeight(1-this.walkW);
     this.mixer.update(dt);this.root.updateMatrixWorld(true);
     // da ferma tiene le gambe più vicine
@@ -179,17 +186,18 @@ export class Avatar{
       if(this.waveT>=D)this.waveT=-1;else{const s=k*k*(3-2*k);
         this.rotChar(B.RightArm,new THREE.Quaternion().setFromEuler(new THREE.Euler(-.35*s,0,-.75*s)));
         this.rotChar(B.RightForeArm,new THREE.Quaternion().setFromEuler(new THREE.Euler(-.25*s,0,(-1.75+.28*Math.sin(this.waveT*9))*s)));}}
-    // sguardo
-    this.headWorld(v2);v1.sub(v2);const dist=Math.hypot(v1.x,v1.z);
-    let gy=angDiff(Math.atan2(v1.x,v1.z),this.yaw),gp=Math.atan2(v1.y-.07,Math.max(dist,.3));
+    const body=this.body;body.apply(dt,this.walkW,v1);this.root.rotation.y=this.yaw+body.yaw;this.root.updateMatrixWorld(true);
+    // sguardo, rispetto a dove è rivolto il busto
+    this.headWorld(v2);v1.sub(v2).applyAxisAngle(Y,-this.root.rotation.y);v1.y-=.07;const D=body.D,Di=D.clone().invert();v1.applyQuaternion(Di);const dist=Math.hypot(v1.x,v1.z);
+    let gy=Math.atan2(v1.x,v1.z),gp=Math.atan2(v1.y,Math.max(dist,.3));if(Math.abs(gy)>2){gy=0;gp=0}
     if(this.state==='thinking'){gy+=.28;gp+=.2}
-    const hy=clamp(gy,-.95,.95)*(this.target?.5:1),hp=clamp(gp,-.45,.45);
-    this.lookYaw=damp(this.lookYaw,hy,4.5,dt);this.lookPitch=damp(this.lookPitch,hp,4.5,dt);
-    const tilt=Math.sin(t*.31)*.05+(this.state==='listening'?.07:0)+(speaking?Math.sin(t*1.9)*.025:0),nod=speaking?Math.sin(t*2.7)*.03*(.4+u.uLevel.value):0;
+    const hw=body.head,rd=Math.PI/180,hy=lerp(clamp(gy,-.95,.95)*(this.target?.5:1),-body.cur.testagira*rd,hw),hp=lerp(clamp(gp,-.45,.45),-body.cur.testachina*rd,hw),hs=lerp(4.5,22,hw);
+    this.lookYaw=damp(this.lookYaw,hy,hs,dt);this.lookPitch=damp(this.lookPitch,hp,hs,dt);
+    const tilt=body.cur.testapiega*rd+Math.sin(t*.31)*.05+(this.state==='listening'?.07:0)+(speaking?Math.sin(t*1.9)*.025:0),nod=speaking?Math.sin(t*2.7)*.03*(.4+u.uLevel.value):0;
     const e=new THREE.Euler(0,0,0,'YXZ'),qq=new THREE.Quaternion();
-    e.set(-this.lookPitch*.35,this.lookYaw*.4,tilt*.4,'YXZ');this.rotChar(B.Neck,qq.setFromEuler(e));
-    e.set(-this.lookPitch*.65+nod,this.lookYaw*.6,tilt*.6,'YXZ');this.rotChar(B.Head,qq.setFromEuler(e));
-    this.face(dt,gy-this.lookYaw,gp-this.lookPitch,level);
+    e.set(-this.lookPitch*.35,this.lookYaw*.4,tilt*.4,'YXZ');this.rotChar(B.Neck,qq.setFromEuler(e).premultiply(D).multiply(Di));
+    e.set(-this.lookPitch*.65+nod,this.lookYaw*.6,tilt*.6,'YXZ');this.rotChar(B.Head,qq.setFromEuler(e).premultiply(D).multiply(Di));
+    this.face(dt,(gy-this.lookYaw)*(1-hw*.6),(gp-this.lookPitch)*(1-hw*.6),level);
   }
   face(dt,ey,ep,level){
     const t=this.t,m={};if(t>this.exprUntil)this.expr=this.state==='thinking'?'pensa':'neutro';

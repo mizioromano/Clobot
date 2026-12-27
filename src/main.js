@@ -62,7 +62,9 @@ voice.onStart=()=>{ears.pause();setState('speaking')};
 voice.onLine=t=>caption(t);
 voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn()},250);
 voice.onError=note;
-voice.onTag=t=>{if(t.startsWith('vai:'))goTo(t.slice(4));else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+// i [corpo] della stessa risposta si accodano, quello di una risposta nuova sostituisce
+let bodyTurn=-1;
+voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
 ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
 async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
 function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
@@ -131,7 +133,7 @@ renderer.setAnimationLoop((time,xrFrame)=>{
 // ---------- interfaccia ----------
 $('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()=>toggleMic();
 $('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
-$('stop').onclick=()=>interrupt();
+$('stop').onclick=()=>{avatar.body.stop();interrupt()};
 const dlg=$('settings'),F=['name','style','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
 $('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();loadVoices()};
 $('f_googleVoice').replaceChildren(...GOOGLE_VOICES.map(([n,d])=>new Option(`${n}, ${d}`,n)));
@@ -181,7 +183,7 @@ $('setup').onclick=()=>$('open').click();
 apply();setState('idle');syncMic();
 (async()=>{
   try{await avatar.load('assets/',p=>$('bar').style.transform=`scaleX(${Math.min(1,p)})`)}catch(e){note('Non riesco a caricare il modello 3D: '+e.message);return}
-  scene.add(avatar.root);apply();pickVoice();ready=true;document.body.classList.add('ready');avatar.reveal();
+  scene.add(avatar.root);avatar.body.canStep=(x,z,px,pz)=>{if(room.grid?.blocked(x,z))return false;if(!renderer.xr.isPresenting)return Math.hypot(x,z)<1.2;viewer().getWorldPosition(vp);const d=Math.hypot(x-vp.x,z-vp.z);return d>.55||d>Math.hypot(px-vp.x,pz-vp.z)};apply();pickVoice();ready=true;document.body.classList.add('ready');avatar.reveal();
   const ok=await navigator.xr?.isSessionSupported('immersive-ar').catch(()=>false);$('ar').disabled=!ok;
   if(!ok)note('Questo dispositivo non supporta la realtà aumentata nel browser. Qui puoi vederla e parlarle; aprila sul Quest 3 per averla nella stanza.');
 })();
