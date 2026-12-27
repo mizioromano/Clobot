@@ -6,7 +6,9 @@ import {Brain,Splitter,explain} from './brain.js';
 import {Voice,Ears,listVoices} from './voice.js';
 
 const $=id=>document.getElementById(id),CFG='clobot.config';
-const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-opus-5-6',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true},JSON.parse(localStorage.getItem(CFG)||'{}'));
+const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-haiku-5-5',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true},JSON.parse(localStorage.getItem(CFG)||'{}'));
+// chi aveva già salvato le impostazioni con il vecchio modello di base passa a Haiku una volta sola
+if(!cfg.haikuDefault){cfg.model='claude-haiku-5-5';cfg.haikuDefault=true;if(localStorage.getItem(CFG))localStorage.setItem(CFG,JSON.stringify(cfg));}
 const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
 
 // ---------- scena ----------
