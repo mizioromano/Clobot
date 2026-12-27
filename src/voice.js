@@ -3,10 +3,25 @@ const API='https://api.elevenlabs.io/v1';
 const AUDIO_TAGS={sussurra:'[whispers]',sospira:'[sighs]',ride:'[laughs softly]'};
 const tagged=m=>/v3|v4/.test(m);
 export const splitTags=s=>({tags:[...s.matchAll(/\[([^\]]+)\]/g)].map(m=>m[1].trim().toLowerCase()),plain:s.replace(/\[[^\]]*\]\s*/g,'').trim()});
-async function fail(r){let d='';try{const j=await r.json();d=j.detail?.message||(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail||j))}catch{}const e=new Error(d||r.statusText);e.status=r.status;return e;}
+// need: il permesso della chiave che serve per la richiesta, con il nome usato da ElevenLabs
+async function fail(r,need){
+  let d={};try{const j=await r.json();d=typeof j.detail==='string'?{message:j.detail}:j.detail||{}}catch{}
+  const code=d.code||d.status||'',why=`${code} ${d.status||''} ${d.message||''}`;
+  const kind=/permission/i.test(why)?'permesso':/voice_not_found/.test(why)?'voce':/unusual_activity/.test(why)?'attivita':/quota|insufficient_credits/.test(why)?'crediti':/subscription_required|paid_plan|payment_required|free users/i.test(why)?'piano':/invalid_api_key/.test(why)||r.status===401?'chiave':'';
+  const e=new Error({
+    permesso:`alla chiave manca il permesso "${need}". Su elevenlabs.io apri le chiavi API, modifica questa chiave, attiva il permesso e riprova.`,
+    voce:'questa voce non è più nel tuo account ElevenLabs. Scegline un\'altra nelle impostazioni.',
+    attivita:'ElevenLabs ha bloccato l\'uso gratuito per attività insolita. Succede per esempio con una VPN attiva.',
+    crediti:'i crediti ElevenLabs di questo periodo sono finiti.',
+    piano:'il tuo piano ElevenLabs non permette di usare questa voce da qui. Prova un\'altra voce.',
+    chiave:'ElevenLabs non riconosce la chiave. Copiala intera: si vede solo quando la crei, quindi se non l\'hai più creane una nuova.',
+  }[kind]||(r.status===429?'troppe richieste a ElevenLabs in poco tempo. Riprova fra poco.':d.message||'errore '+r.status));
+  e.status=r.status;e.kind=kind;return e;
+}
+const eleven=(path,o)=>fetch(API+path,o).catch(e=>{if(e.name==='AbortError')throw e;throw new Error('non riesco a collegarmi a ElevenLabs. Controlla la connessione.')});
 
 export async function listVoices(key){
-  const r=await fetch(API+'/voices',{headers:{'xi-api-key':key}});if(!r.ok)throw await fail(r);
+  const r=await eleven('/voices',{headers:{'xi-api-key':key}});if(!r.ok)throw await fail(r,'Voices: Read');
   const score=v=>{const s=(v.name+' '+(v.description||'')+' '+JSON.stringify(v.labels||{})).toLowerCase();
     return (/"gender":"female"/.test(s)?20:0)+(/sensual|sultry|seduct|sexy|velvet/.test(s)?12:0)+(/warm|soft|smooth|intimate|calm|breathy|husky/.test(s)?5:0)+(/ital/.test(s)?8:0)+(/child|kid|cartoon|"age":"old"/.test(s)?-20:0)};
   return (await r.json()).voices.map(v=>({id:v.voice_id,name:v.name,info:[v.labels?.gender,v.labels?.accent,v.labels?.descriptive||v.labels?.description].filter(Boolean).join(', '),preview:v.preview_url,s:score(v)})).sort((a,b)=>b.s-a.s);
@@ -43,6 +58,15 @@ export function estimateTimes(text,pcm,rate=24000){
   const on=lv.map((x,f)=>x>max*.06?f:-1).filter(f=>f>=0),cs=[...text],w=cs.map(c=>/[aeiouàèéìòù]/i.test(c)?1.25:/\p{L}/u.test(c)?.8:/\d/.test(c)?4:0),tot=w.reduce((a,b)=>a+b,0)||1;
   const at=x=>on.length?on[Math.min(on.length-1,Math.floor(x*on.length))]/100:0;let a=0;const S=[],E=[];
   for(const x of w){S.push(at(a/tot));a+=x;E.push(Math.max(S.at(-1),Math.min(S.at(-1)+.3,at(a/tot))))}return {cs,S,E};
+}
+
+// Una frase intera con ElevenLabs, per la prova nelle impostazioni: stessa richiesta della conversazione
+export async function elevenSample({key,voiceId,model,text}){
+  const v=new Voice({elevenKey:key,voiceId,voiceModel:model},null),r=await v.request({plain:text,tags:[]},''),parts=[];
+  for(const l of (await r.text()).split('\n')){const s=l.replace(/^data:\s*/,'').trim();if(s[0]!=='{')continue;const a=JSON.parse(s).audio_base64;if(a)parts.push(Uint8Array.from(atob(a),c=>c.charCodeAt(0)))}
+  const b=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let o=0;for(const p of parts){b.set(p,o);o+=p.length}
+  const n=b.length>>1,dv=new DataView(b.buffer),d=new Float32Array(n);for(let i=0;i<n;i++)d[i]=dv.getInt16(i*2,true)/32768;
+  if(!n)throw new Error('ElevenLabs ha risposto senza audio.');return d;
 }
 
 export class Voice{
@@ -103,8 +127,8 @@ export class Voice{
       const pre=tagged(m)?j.tags.map(t=>AUDIO_TAGS[t]).filter(Boolean).join(' '):'';
       const body={text:(pre?pre+' ':'')+j.plain,model_id:m,voice_settings:{stability:.42,similarity_boost:.8,style:.35,speed:.94}};
       if(!tagged(m)&&prev)body.previous_text=prev;
-      const r=await fetch(`${API}/text-to-speech/${this.cfg.voiceId}/stream/with-timestamps?output_format=pcm_24000`,{method:'POST',signal:this.ac.signal,headers:{'xi-api-key':this.cfg.elevenKey,'content-type':'application/json'},body:JSON.stringify(body)});
-      if(r.ok)return r;err=await fail(r);if(![400,403,404,422].includes(r.status))throw err;this.bad.add(m);
+      const r=await eleven(`/text-to-speech/${this.cfg.voiceId}/stream/with-timestamps?output_format=pcm_24000`,{method:'POST',signal:this.ac.signal,headers:{'xi-api-key':this.cfg.elevenKey,'content-type':'application/json'},body:JSON.stringify(body)});
+      if(r.ok)return r;err=await fail(r,'Text to Speech: Access');if(!['','piano'].includes(err.kind)||![400,402,403,404,422].includes(r.status))throw err;this.bad.add(m);
     }
     if(models.length)models.forEach(m=>this.bad.delete(m));throw err||new Error('nessun modello vocale disponibile.');
   }
@@ -201,7 +225,7 @@ export class Ears{
     w(0,'RIFF');b.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,16000,true);b.setUint32(28,32000,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,'data');b.setUint32(40,n*2,true);
     let o=44;for(const x of blocks)for(const v of x){b.setInt16(o,Math.max(-1,Math.min(1,v))*32767,true);o+=2}
     const f=new FormData();f.append('model_id','scribe_v2');f.append('language_code',(this.cfg.lang||'it').slice(0,2));f.append('tag_audio_events','false');f.append('file',new Blob([b.buffer],{type:'audio/wav'}),'voce.wav');
-    try{const r=await fetch(API+'/speech-to-text',{method:'POST',headers:{'xi-api-key':this.cfg.elevenKey},body:f});if(!r.ok)throw await fail(r);const t=(await r.json()).text?.trim();if(t&&!this.paused)this.onText(t);}
+    try{const r=await eleven('/speech-to-text',{method:'POST',headers:{'xi-api-key':this.cfg.elevenKey},body:f});if(!r.ok)throw await fail(r,'Speech to Text: Access');const t=(await r.json()).text?.trim();if(t&&!this.paused)this.onText(t);}
     catch(e){this.onError('Trascrizione: '+e.message)}
   }
 }

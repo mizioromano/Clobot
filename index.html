@@ -69,16 +69,17 @@ a{color:#0a5f86}
   <p>Si crea su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. Consuma credito API, separato dall'abbonamento Claude.</p>
   <label>Modello<select id="f_model"><option value="claude-haiku-5-5">Claude Haiku 5.5, il più economico</option><option value="claude-sonnet-5-6">Claude Sonnet 5.6, più capace</option><option value="claude-opus-5-6">Claude Opus 5.6, il più intelligente</option></select></label>
   <h3>Voce</h3>
-  <label>Servizio<select id="f_voiceProvider"><option value="google">Google Chirp 3 HD, gratis fino a 1 milione di caratteri al mese</option><option value="eleven">ElevenLabs, la più espressiva</option><option value="device">Voce del dispositivo, gratis</option></select></label>
+  <label>Servizio<select id="f_voiceProvider"><option value="eleven">ElevenLabs, la più espressiva</option><option value="google">Google Chirp 3 HD</option><option value="device">Voce del dispositivo, gratis</option></select></label>
   <div id="g_google">
   <label>Chiave API di Google<input id="f_googleKey" type="password" autocomplete="off" placeholder="AIza…"></label>
-  <ol class="how"><li><a href="https://console.cloud.google.com/apis/library/texttospeech.googleapis.com" target="_blank" rel="noopener">Attiva Cloud Text-to-Speech</a>. Google chiede una carta e addebita solo ciò che supera la soglia gratuita.</li><li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Crea una chiave API</a>.</li><li>Nella chiave, limita i siti web a <code>https://mizioromano.github.io/*</code> e le API a Cloud Text-to-Speech API.</li></ol>
+  <ol class="how"><li><a href="https://console.cloud.google.com/apis/library/texttospeech.googleapis.com" target="_blank" rel="noopener">Attiva Cloud Text-to-Speech</a>. È gratis fino a 1 milione di caratteri al mese, ma Google chiede una carta e a volte un versamento iniziale.</li><li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Crea una chiave API</a>.</li><li>Nella chiave, limita i siti web a <code>https://mizioromano.github.io/*</code> e le API a Cloud Text-to-Speech API.</li></ol>
   <div class="pick"><label>Voce<select id="f_googleVoice"></select></label><button type="button" id="previewG">Ascolta</button></div><p id="googleNote" role="status" style="margin-top:6px"></p><p id="usage"></p>
   </div>
   <div id="g_eleven">
   <label>Chiave API di ElevenLabs<input id="f_elevenKey" type="password" autocomplete="off"></label>
-  <p>Si crea su <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a>. Senza chiave parla con la voce del dispositivo, se c'è.</p>
-  <div class="pick"><label>Voce<select id="f_voiceId" disabled></select></label><button type="button" id="preview">Ascolta</button></div><p id="voiceNote" style="margin-top:6px">Inserisci la chiave per vedere le voci.</p>
+  <ol class="how"><li><a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Crea una chiave API</a>.</li><li>Se la chiave è limitata, attiva questi permessi: <b>Voices</b> su Read e <b>Text to Speech</b> su Access. <b>Speech to Text</b> serve solo se il browser non sa ascoltare.</li><li>Copia la chiave appena creata e incollala qui sopra.</li></ol>
+  <div class="pick"><label>Voce<select id="f_voiceId" disabled></select></label><button type="button" id="preview" disabled>Ascolta</button></div><p id="voiceNote" role="status" style="margin-top:6px">Inserisci la chiave per vedere le voci.</p>
+  <button type="button" id="reload" disabled>Ricarica le voci</button>
   <label>Tipo di voce<select id="f_voiceModel"><option value="eleven_v4_turbo">Veloce ed espressiva (v4 Turbo)</option><option value="eleven_v3_conversational">Molto espressiva (v3 Conversational)</option><option value="eleven_flash_v2_5">Più rapida (Flash v2.5)</option></select></label>
   </div>
   <h3>Carattere e aspetto</h3>

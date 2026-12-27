@@ -4,13 +4,15 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {Avatar,STATE_COLORS} from './avatar.js';
 import {Brain,Splitter,explain} from './brain.js';
 import {Room} from './room.js';
-import {Voice,Ears,listVoices,googleSpeech,googleUsage,GOOGLE_VOICES} from './voice.js';
+import {Voice,Ears,listVoices,elevenSample,googleSpeech,googleUsage,GOOGLE_VOICES} from './voice.js';
 
 const $=id=>document.getElementById(id),CFG='clobot.config';
 const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-haiku-5-5',voiceProvider:'',googleKey:'',googleVoice:'Sulafat',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true,room:true,outline:false},JSON.parse(localStorage.getItem(CFG)||'{}'));
 // chi aveva già salvato le impostazioni con il vecchio modello di base passa a Haiku una volta sola
 if(!cfg.haikuDefault){cfg.model='claude-haiku-5-5';cfg.haikuDefault=true;if(localStorage.getItem(CFG))localStorage.setItem(CFG,JSON.stringify(cfg));}
-cfg.voiceProvider||=cfg.elevenKey?'eleven':'google';
+// Google vale solo se c'è la sua chiave: senza, si parte da ElevenLabs
+if(cfg.voiceProvider==='google'&&!cfg.googleKey)cfg.voiceProvider='';
+cfg.voiceProvider||=cfg.googleKey&&!cfg.elevenKey?'google':'eleven';
 const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
 
 // ---------- scena ----------
@@ -131,34 +133,55 @@ $('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()
 $('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
 $('stop').onclick=()=>interrupt();
 const dlg=$('settings'),F=['name','style','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
-$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();if(cfg.elevenKey)loadVoices()};
+$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();loadVoices()};
 $('f_googleVoice').replaceChildren(...GOOGLE_VOICES.map(([n,d])=>new Option(`${n}, ${d}`,n)));
 function showProvider(){const v=$('f_voiceProvider').value;$('g_google').hidden=v!=='google';$('g_eleven').hidden=v!=='eleven'}
 $('f_voiceProvider').onchange=showProvider;
-let voices=[];
+let voices=[],voicesFor='',loading=0;
 async function loadVoices(){
-  const key=$('f_elevenKey').value.trim(),sel=$('f_voiceId');if(!key){$('voiceNote').textContent='Inserisci la chiave per vedere le voci.';return}
-  $('voiceNote').textContent='Carico le voci…';
-  try{voices=await listVoices(key);sel.replaceChildren(...voices.map(v=>new Option(v.name+(v.info?` (${v.info})`:''),v.id)));sel.value=voices.some(v=>v.id===cfg.voiceId)?cfg.voiceId:voices[0]?.id||'';sel.disabled=!voices.length;$('voiceNote').textContent=voices.length?`${voices.length} voci nel tuo account. In cima quelle femminili più calde.`:'Nessuna voce nel tuo account.';}
-  catch(e){$('voiceNote').textContent='Non riesco a leggere le voci: '+e.message}
+  const key=$('f_elevenKey').value.trim(),sel=$('f_voiceId'),out=$('voiceNote'),my=++loading;
+  voices=[];voicesFor='';sel.replaceChildren();sel.disabled=true;$('preview').disabled=true;$('reload').disabled=!key;
+  if(!key){out.textContent='Inserisci la chiave per vedere le voci.';return}
+  out.textContent='Carico le voci…';
+  try{
+    const v=await listVoices(key);if(my!==loading)return;voices=v;voicesFor=key;
+    if(!v.length){out.textContent='Nel tuo account ElevenLabs non c\'è ancora nessuna voce. Aggiungine una su elevenlabs.io e premi Ricarica le voci.';return}
+    sel.replaceChildren(...v.map(x=>new Option(x.name+(x.info?` (${x.info})`:''),x.id)));sel.value=v.some(x=>x.id===cfg.voiceId)?cfg.voiceId:v[0].id;sel.disabled=$('preview').disabled=false;
+    out.textContent=`${v.length===1?'Una voce':v.length+' voci'} nel tuo account. In cima quelle femminili più calde. Premi Ascolta per provarla.`;
+  }catch(e){if(my===loading)out.textContent='Non riesco a leggere le voci: '+e.message}
 }
-$('f_elevenKey').onchange=loadVoices;let prev;$('preview').onclick=()=>{const v=voices.find(v=>v.id===$('f_voiceId').value);prev?.pause();if(v?.preview){prev=new Audio(v.preview);prev.play()}};
+let typing;$('f_elevenKey').oninput=()=>{clearTimeout(typing);typing=setTimeout(loadVoices,500)};$('reload').onclick=loadVoices;
+let prev;
+function playSample(d){const c=voice.ctx,b=c.createBuffer(1,d.length,24000);b.copyToChannel(d,0);const s=c.createBufferSource();s.buffer=b;s.connect(c.destination);s.start();prev={pause:()=>{try{s.stop()}catch{}}}}
+const sampleText=()=>`Ciao, sono ${$('f_name').value.trim()||'Clo'}. Vieni più vicino, ho voglia di parlare con te.`;
+$('preview').onclick=async()=>{
+  const out=$('voiceNote');prev?.pause();voice.unlock();out.textContent='Preparo la voce…';$('preview').disabled=true;
+  try{playSample(await elevenSample({key:$('f_elevenKey').value.trim(),voiceId:$('f_voiceId').value,model:$('f_voiceModel').value,text:sampleText()}));out.textContent='La voce funziona. Se non la senti, alza il volume del dispositivo. Poi premi Salva.'}
+  catch(e){out.textContent='Non riesco a farla parlare: '+e.message}
+  $('preview').disabled=!voices.length;
+};
+// chiave salvata prima che le voci fossero caricate: sceglie da sola la prima
+async function pickVoice(){
+  if(cfg.voiceProvider!=='eleven'||!cfg.elevenKey||cfg.voiceId)return;const key=cfg.elevenKey;
+  try{const v=await listVoices(key);if(cfg.elevenKey!==key||cfg.voiceId)return;if(!v.length)throw new Error('nel tuo account non c\'è nessuna voce.');cfg.voiceId=v[0].id;save();apply()}
+  catch(e){note('Voce ElevenLabs non attiva: '+e.message)}
+}
 $('forget').onclick=()=>{brain.forget();$('forget').textContent='Memoria cancellata'};
 $('previewG').onclick=async()=>{
   const key=$('f_googleKey').value.trim(),out=$('googleNote');if(!key){out.textContent='Inserisci prima la chiave.';return}
   voice.unlock();out.textContent='Preparo la voce…';
-  try{const d=await googleSpeech({key,voice:$('f_googleVoice').value,lang:'it-IT',text:`Ciao, sono ${$('f_name').value.trim()||'Clo'}. Vieni più vicino, ho voglia di parlare con te.`});
-    prev?.pause();const b=voice.ctx.createBuffer(1,d.length,24000);b.copyToChannel(d,0);const s=voice.ctx.createBufferSource();s.buffer=b;s.connect(voice.ctx.destination);s.start();prev={pause:()=>{try{s.stop()}catch{}}};out.textContent='La chiave funziona.';}
+  try{const d=await googleSpeech({key,voice:$('f_googleVoice').value,lang:'it-IT',text:sampleText()});
+    prev?.pause();playSample(d);out.textContent='La chiave funziona.';}
   catch(e){out.textContent='Non funziona: '+e.message}
 };
-dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;for(const k of F)cfg[k]=$('f_'+k).value.trim();cfg.name||='Clo';if($('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;cfg.room=$('f_room').checked;cfg.outline=$('f_outline').checked;save();voice.brokenUntil=0;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('')});
+dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;const oldKey=cfg.elevenKey;for(const k of F)cfg[k]=$('f_'+k).value.trim();if(cfg.elevenKey!==oldKey)cfg.voiceId='';cfg.name||='Clo';if(voicesFor===cfg.elevenKey&&$('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;cfg.room=$('f_room').checked;cfg.outline=$('f_outline').checked;save();voice.brokenUntil=0;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('');pickVoice()});
 function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(cfg.claudeKey&&(cfg.voiceProvider==='device'||voice.remote))}
 $('setup').onclick=()=>$('open').click();
 
 apply();setState('idle');syncMic();
 (async()=>{
   try{await avatar.load('assets/',p=>$('bar').style.transform=`scaleX(${Math.min(1,p)})`)}catch(e){note('Non riesco a caricare il modello 3D: '+e.message);return}
-  scene.add(avatar.root);apply();ready=true;document.body.classList.add('ready');avatar.reveal();
+  scene.add(avatar.root);apply();pickVoice();ready=true;document.body.classList.add('ready');avatar.reveal();
   const ok=await navigator.xr?.isSessionSupported('immersive-ar').catch(()=>false);$('ar').disabled=!ok;
   if(!ok)note('Questo dispositivo non supporta la realtà aumentata nel browser. Qui puoi vederla e parlarle; aprila sul Quest 3 per averla nella stanza.');
 })();
