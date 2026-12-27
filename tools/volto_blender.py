@@ -185,7 +185,8 @@ c1, c2 = sample(flat, g1), sample(flat, g2)
 skin = skin*(1-w1-w2)[:, None]+c1*w1[:, None]+c2*w2[:, None]
 # palpebre nascoste: niente occhio stampato sulla pelle quando sbatte le ciglia
 ap = np.maximum(sample(aper, g1), -99); skin = mix(skin, tone*np.array([.72, .64, .62]), soft(ss(-3.5, .5, ap), 1))
-ly = warp(np.array([[0, m(600, 902)[1]]]))[0, 1]; inside = (Q[:, 2] > .05)*ss(.0, -.35, N[:, 2])*(np.hypot(Q[:, 0]/.04, (Q[:, 1]-ly)/.02) < 1); skin = mix(skin, [.50, .20, .21], inside)
+ly = warp(np.array([[0, m(600, 902)[1]]]))[0, 1]; inside = (Q[:, 2] > .05)*ss(.0, -.35, N[:, 2])*(np.hypot(Q[:, 0]/.04, (Q[:, 1]-ly)/.02) < 1); inside = inside*(Q[:, 1] < 1.594); skin = mix(skin, [.50, .20, .21], inside)
+nari = ss(1.594, 1.597, Q[:, 1])*ss(1.618, 1.612, Q[:, 1])*(np.abs(Q[:, 0]) < .022)*(Q[:, 2] > .125)*ss(.05, -.3, N[:, 2]); skin = mix(skin, [.24, .11, .09], soft(nari, 1))     # interno delle narici in ombra
 # cuoio capelluto scuro sotto i capelli
 HL = lambda x: 1.722-1.9*np.abs(x-.004)**1.55-1.6*np.maximum(0, np.abs(x)-.058)
 hl = HL(Q[:, 0]); behind = ss(.058, .044, Q[:, 2])*ss(1.60, 1.625, Q[:, 1])*ss(.105, .03, Q[:, 2]); ear = np.abs(Q[:, 0]) > .079
@@ -195,6 +196,20 @@ sotto_abito = (np.abs(Q[:, 0]) < .24)*ss(1.33, 1.30, Q[:, 1])*ss(.70, .76, Q[:, 
 r0, r1, c0, c1_ = [int(v*S) for v in (.15, .37, .24, .46)]; blk = px[r0:r1, c0:c1_]; blk[~has[r0:r1, c0:c1_], :3] = tone*.95
 px[iy, ix, :3] = np.clip(skin, 0, 1); px[..., 3] = 1; img.pixels.foreach_set(px.ravel()); img.update(); img.pack()
 bpy.data.objects.remove(O.pop('Human.mindfront_eyebrows_02'))
+
+# ---- naso: dorso dritto e sottile, punta piccola, narici strette. Dopo la pelle, così il disegno resta attaccato alla superficie ----
+NASO = {'point-width-decr': .5, 'width1-decr': .35, 'width2-decr': .7, 'width3-decr': .3, 'greek-incr': .45, 'hump-incr': .4}
+dn_ = np.zeros((nv, 3))
+for n, w in NASO.items():
+    for l in gzip.open(f'{DATA}/targets/nose/nose-{n}.target.gz', 'rt'):
+        p = l.split()
+        if len(p) == 4 and p[0] != '#': dn_[int(p[0])] += w*.1*np.array(list(map(float, p[1:])))
+move(face, dn_[ids]*(P0[:, 1] > 1.5)[:, None]); P = co(face)
+x, y, z = P.T; e = np.zeros_like(P); av = ss(.128, .142, z); g = lambda v, c, r: np.exp(-((v-c)/r)**2)
+e[:, 0] = -x*av*(.23*ss(.036, .020, np.abs(x))*g(y, 1.606, .016)+.14*g(y, 1.608, .008)*ss(.166, .173, z))      # ali e punta si stringono con dolcezza, senza pieghe
+e[:, 2] = av*(.0026*g(y, 1.624, .0085)*g(x, 0, .0065)-.0010*g(y, 1.606, .006)*g(x, 0, .012)*ss(.160, .172, z))   # riempie il dorso sopra la punta
+e[:, 1] = av*.0016*g(y, 1.600, .007)*g(x, 0, .010)*ss(.160, .170, z)
+move(face, e); P = co(face)
 
 # ---- capelli lunghi: guide che scendono dalla riga lungo il cranio e poi cadono, appoggiandosi alle spalle ----
 bpy.data.objects.remove(O.pop('Human.ponytail01'))
