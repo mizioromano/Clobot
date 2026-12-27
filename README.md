@@ -8,6 +8,7 @@ Sito: https://mizioromano.github.io/Clobot/
 
 - `src/avatar.js`: corpo, volto, espressioni, labiale, sguardo, camminata
 - `src/body.js`: movimenti liberi: traduce le pose descritte da Claude ([corpo ...]) in rotazioni delle ossa
+- `src/face.js`: viso libero: traduce [viso ...] in muscoli di occhi, palpebre, sopracciglia, guance, naso, bocca e lingua, e sceglie l’espressione dal tono delle frasi
 - `src/skirt.js`: parte bassa del tubino, simulata, con urti su gambe, mani e pavimento
 - `src/look.js`: luci, ombre, grana di pelle e tessuto
 - `src/brain.js`: conversazione con Claude (Haiku 5.5 di base, si cambia nelle impostazioni) o con un modello locale, carattere, limiti e memoria

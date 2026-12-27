@@ -30,15 +30,17 @@ LR = lambda n, w=1.: [(n+'_L', w), (n+'_R', w)]
 MORF = {n+l: [(m+'_'+l[0], w) for m, w in ms] for l in ('Left', 'Right') for n, ms in {
     'mouthSmile': [('mouthSmile', 1)], 'mouthFrown': [('mouthFrown', 1)], 'mouthPress': [('mouthPress', 1)], 'mouthStretch': [('mouthStretch', 1)], 'mouthDimple': [('mouthDimple', 1)], 'mouthUpperUp': [('mouthUpperUp', 1)], 'mouthLowerDown': [('mouthLowerDown', 1)],
     'eyeBlink': [('eyeBlink', 1)], 'eyeSquint': [('eyeSquint', 1)], 'eyeWide': [('eyeWide', 1)], 'eyeLookUp': [('eyeLookUp', 1)], 'eyeLookDown': [('eyeLookDown', 1)], 'eyeLookIn': [('eyeLookIn', 1)], 'eyeLookOut': [('eyeLookOut', 1)],
-    'browDown': [('browDown', 1)], 'browOuterUp': [('browOuterUp', 1)], 'cheekSquint': [('cheekSquint', .6), ('cheekRaiser', .5)], 'noseSneer': [('noseSneer', 1)]}.items()}
+    'browDown': [('browDown', 1)], 'browOuterUp': [('browOuterUp', 1)], 'cheekSquint': [('cheekSquint', .6), ('cheekRaiser', .5)], 'noseSneer': [('noseSneer', 1)], 'browInnerUp': [('browInnerUp', 1)], 'cheekPuff': [('cheekPuff', 1)]}.items()}
 MORF |= {n: [(n, 1)] for n in ('jawOpen', 'jawForward', 'jawLeft', 'jawRight', 'mouthLeft', 'mouthRight', 'mouthFunnel', 'mouthPucker', 'mouthClose', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper')}
-MORF |= {'browInnerUp': LR('browInnerUp'), 'cheekPuff': LR('cheekPuff'),      # sotto: le forme della bocca per ogni suono
+MORF |= {      # le forme della bocca per ogni suono
     'viseme_PP': LR('mouthPress', .45)+[('mouthRollLower', .3), ('mouthRollUpper', .3)], 'viseme_FF': LR('mouthUpperUp', .25)+[('mouthRollLower', .75), ('jawOpen', .05)],
     'viseme_TH': LR('mouthLowerDown', .25)+[('jawOpen', .13)], 'viseme_DD': LR('mouthLowerDown', .30)+LR('mouthUpperUp', .15)+[('jawOpen', .10)], 'viseme_kk': LR('mouthLowerDown', .2)+LR('mouthStretch', .1)+[('jawOpen', .14)],
     'viseme_CH': [('mouthFunnel', .6), ('jawOpen', .07)], 'viseme_SS': LR('mouthStretch', .25)+LR('mouthLowerDown', .35)+LR('mouthUpperUp', .2)+[('jawOpen', .03)], 'viseme_nn': LR('mouthLowerDown', .22)+[('jawOpen', .11)],
     'viseme_RR': [('mouthFunnel', .25), ('jawOpen', .11)], 'viseme_aa': LR('mouthLowerDown', .15)+LR('mouthUpperUp', .12)+[('jawOpen', .34)], 'viseme_E': LR('mouthStretch', .25)+LR('mouthLowerDown', .28)+LR('mouthUpperUp', .15)+[('jawOpen', .18)],
     'viseme_I': LR('mouthSmile', .25)+LR('mouthLowerDown', .35)+LR('mouthUpperUp', .15)+LR('mouthStretch', .15)+[('jawOpen', .08)], 'viseme_O': [('jawOpen', .27), ('mouthFunnel', .55), ('mouthPucker', .15)], 'viseme_U': [('jawOpen', .10), ('mouthPucker', .75), ('mouthFunnel', .2)]}
 MORF = {k: sum(w*DL[n] for n, w in v) for k, v in MORF.items()}
+for l_, sg in (('Left', 1), ('Right', -1)):          # narici che si allargano: il modello non le ha
+    q = Z['P']; ala = np.exp(-(((q-[sg*1.75, -.95, 10.75])/[.62, .75, .85])**2).sum(1))*(np.arange(len(q)) < 14034); MORF['noseFlare'+l_] = ala[:, None]*np.array([sg*.36, .07, 0])*SC
 def pezzo(f0, f1, v0=0):
     f, t = F[f0:f1], FT[f0:f1]; f = np.vstack([f[:, [0, 1, 2]], f[f[:, 2] != f[:, 3]][:, [0, 2, 3]]]); q = FT[f0:f1]; t = np.vstack([q[:, [0, 1, 2]], q[F[f0:f1][:, 2] != F[f0:f1][:, 3]][:, [0, 2, 3]]]); return f, t
 def normali(P, t):
@@ -182,9 +184,19 @@ for i in range(150):                                 # peli curvi, più fitti al
     x0 = (i+rng.uniform(0, 1))*1024/150; L = rng.uniform(.62, .98); cv = rng.normal(0, 14); h = np.arange(256)/255/L; xc = x0+cv*h**2; sp = np.where(h < 1, 3.0*np.maximum(1-h, 0)**.7+.5, 0)
     cg[..., 3] = np.maximum(cg[..., 3], np.clip(sp[:, None]-np.abs(XX_-xc[:, None])+.5, 0, 1)*(sp[:, None] > 0))
 lashes = parti('Human.mindfront_eyelashes_02', [(25304, 26384)], immagine('ciglia', cg, True), lambda q: q[:, 1] > pn[:, 1].mean()+.0005)      # sotto, solo quelle dell'immagine
-dv = np.linspace(0, 1, 32)[:, None, None]; teeth = parti('Human.teeth_base', [(17006, 21496)], immagine('denti', np.tile(np.array([.93, .90, .84]), (32, 32, 1)))); tongue = parti('Human.tongue01', [(14034, 17006)], immagine('gengive', np.tile(np.array([.62, .25, .25]), (32, 32, 1))))
+dv = np.linspace(0, 1, 32)[:, None, None]; teeth = parti('Human.teeth_base', [(17006, 21496)], immagine('denti', np.tile(np.array([.93, .90, .84]), (32, 32, 1)))); tongue = parti('Human.tongue01', [(14034, 17006)], immagine('gengive', np.tile(np.array([.66, .38, .37]), (32, 32, 1))))
+# la lingua del modello è un pezzo solo con le gengive e non può uscire: questa sta nascosta dentro di lei finché non serve
+JW = Z['E'][NM.index('jawOpen')][16728]; us, an = np.linspace(0, 1, 26), np.arange(20)/20*2*math.pi; fuori, dentro_ = [], []
+for u in us:
+    c = np.array([0, np.interp(u, [0, .42, .60, .78, 1], [-3.9, -4.12, -4.28, -4.75, -5.75]), np.interp(u, [0, .42, .60, .78, 1], [7.6, 10.4, 11.6, 12.75, 13.35])]); tn_ = np.array([0, *np.array([np.interp(u, [0, .5, .7, 1], [-.05, -.12, -.40, -.86]), 1.0])]); tn_ /= np.linalg.norm(tn_); up = np.array([0, tn_[2], -tn_[1]])
+    pt = math.sqrt(max(0, 1-max(0, (u-.72)/.28)**2.4)); hw, ht = (1.62-.22*u)*pt, (.46-.16*u)*(.25+.75*pt)*(pt > 0)
+    for a in an: s_, k_ = math.cos(a), math.sin(a); fuori.append(c+np.array([hw*np.sign(s_)*abs(s_)**.8, 0, 0])+up*(ht*k_-(.16*math.exp(-(s_*hw/.28)**2)*(k_ > .2)*pt)))
+    dentro_ += [np.array([.5*math.cos(a), -3.75+.12*math.sin(a), 5.8+1.4*u]) for a in an]
+fuori, dentro_ = np.array(fuori)-.35*JW, np.array(dentro_); n_ = len(an); tl = np.array([t for i in range(len(us)-1) for j in range(n_) for a, b, c_, d in [(i*n_+j, i*n_+(j+1) % n_, (i+1)*n_+(j+1) % n_, (i+1)*n_+j)] for t in ((a, c_, b), (a, d, c_))]); uu = np.repeat(us, n_)
+fuori, dentro_ = fuori*SC+OFF, dentro_*SC+OFF; pun = ss(.5, 1, uu)[:, None]; tuv = np.stack([np.tile(np.arange(n_)/n_, len(us)), uu], 1); grana = np.clip(rng.normal(0, 1, (128, 128)), -2, 2)[..., None]*.035
+lingua = oggetto('Human.tongue02', dentro_, tl, tuv[tl], normali(fuori, tl), {'tongueOut': fuori-dentro_, 'tongueUp': pun*np.array([0, 1.7, .5])*SC, 'tongueLeft': pun*np.array([1.5, .25, -.2])*SC, 'tongueRight': pun*np.array([-1.5, .25, -.2])*SC, 'jawOpen': np.tile(JW*SC, (len(uu), 1)), **{k: np.tile(Z['E'][NM.index(k)][16728]*SC, (len(uu), 1)) for k in ('jawForward', 'jawLeft', 'jawRight')}}, immagine('lingua', np.clip(np.array([.70, .42, .41])*(1+grana), 0, 1)))
 for o in list(bpy.data.objects):                     # del modello di partenza restano solo i bulbi
-    if o.type == 'MESH' and o not in (face, eyes, lashes, teeth, tongue): bpy.data.objects.remove(o)
+    if o.type == 'MESH' and o not in (face, eyes, lashes, teeth, tongue, lingua): bpy.data.objects.remove(o)
 face.name = 'Human'; lashes.name = 'Human.mindfront_eyelashes_02'; teeth.name = 'Human.teeth_base'; tongue.name = 'Human.tongue01'; O = {}
 P = FP; TF = f
 

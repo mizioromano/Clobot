@@ -20,7 +20,7 @@ fs.mkdirSync(out,{recursive:true});
 // ---------- testa ----------
 {
   const doc=await io.read(headSrc),root=doc.getRoot();
-  const rename={'Human':'face','Human.high-poly':'eyes','Human.mindfront_eyelashes_02':'lashes','Human.hair':'hair','Human.teeth_base':'teeth','Human.tongue01':'tongue'};
+  const rename={'Human':'face','Human.high-poly':'eyes','Human.mindfront_eyelashes_02':'lashes','Human.hair':'hair','Human.teeth_base':'teeth','Human.tongue01':'tongue','Human.tongue02':'lingua'};
   const scene=root.listScenes()[0],keepNodes=[];
   for(const n of root.listNodes()){
     if(!n.getMesh())continue;

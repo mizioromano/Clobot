@@ -60,14 +60,14 @@ async function hear(text){
 }
 function interrupt(back=true){brain.abort();voice.stop();if(back){turn++;afterTurn()}}
 voice.onStart=()=>{ears.pause();setState('speaking')};
-voice.onLine=t=>caption(t);
+voice.onLine=t=>{caption(t);avatar.feel(t)};
 voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn()},250);
 voice.onError=note;
 // i [corpo] della stessa risposta si accodano, quello di una risposta nuova sostituisce
 let bodyTurn=-1;
 // un marcatore sbagliato si ignora, la conversazione continua
 voice.onTag=t=>{try{doTag(t)}catch(e){console.warn('marcatore ignorato',t,e)}};
-const doTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(/^siediti\b/.test(t))sitOn(t.slice(8));else if(t==='alzati'){if(avatar.seated)avatar.body.rise();else avatar.body.stop()}else if(t==='mostra')showRoom();else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+const doTag=t=>{if(/^viso\b/.test(t))avatar.setFace(t);else if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(/^siediti\b/.test(t))sitOn(t.slice(8));else if(t==='alzati'){if(avatar.seated)avatar.body.rise();else avatar.body.stop()}else if(t==='mostra')showRoom();else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
 ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
 async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
 function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
@@ -149,7 +149,7 @@ renderer.setAnimationLoop((time,xrFrame)=>{
 // ---------- interfaccia ----------
 $('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()=>toggleMic();
 $('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
-$('stop').onclick=()=>{avatar.body.stop();interrupt()};
+$('stop').onclick=()=>{avatar.body.stop();avatar.viso.stop();interrupt()};
 const dlg=$('settings'),F=['name','style','brain','localUrl','localModel','localKey','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
 $('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();showBrain();$('localNote').textContent='';$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();loadVoices()};
 $('f_googleVoice').replaceChildren(...GOOGLE_VOICES.map(([n,d])=>new Option(`${n}, ${d}`,n)));

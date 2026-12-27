@@ -2,22 +2,15 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {Body,parseBody} from './body.js';
 import {Skirt} from './skirt.js';
+import {Face,FACES,expand,parseFace,feel} from './face.js';
 import {skinGrain,weave} from './look.js';
 
 const {clamp,lerp,damp}=THREE.MathUtils;
 const X=new THREE.Vector3(1,0,0),Y=new THREE.Vector3(0,1,0),Z=new THREE.Vector3(0,0,1);
 const q1=new THREE.Quaternion(),q2=new THREE.Quaternion(),q3=new THREE.Quaternion(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
+const EXP={},formOf=n=>{const f=new Face(),m={};f.c=Object.fromEntries(Object.entries(expand(FACES[n])).map(([k,v])=>[k,{v,w:1}]));f.apply(m,0);return m};
 const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 
-const EXPR={
-  neutro:{mouthSmileLeft:.12,mouthSmileRight:.12,eyeSquintLeft:.16,eyeSquintRight:.16},
-  sorride:{mouthSmileLeft:.34,mouthSmileRight:.34,cheekSquintLeft:.4,cheekSquintRight:.4,eyeSquintLeft:.3,eyeSquintRight:.3},
-  seducente:{mouthSmileLeft:.32,mouthSmileRight:.18,eyeSquintLeft:.28,eyeSquintRight:.28,browOuterUpLeft:.4,browDownRight:.12},
-  ride:{mouthSmileLeft:.62,mouthSmileRight:.62,jawOpen:.18,cheekSquintLeft:.7,cheekSquintRight:.7,eyeSquintLeft:.55,eyeSquintRight:.55},
-  sorpresa:{browInnerUp:.7,browOuterUpLeft:.6,browOuterUpRight:.6,eyeWideLeft:.55,eyeWideRight:.55,jawOpen:.12},
-  pensa:{browInnerUp:.2,browDownLeft:.28,mouthPressLeft:.3,mouthPressRight:.3,mouthLeft:.15},
-  triste:{browInnerUp:.6,mouthFrownLeft:.4,mouthFrownRight:.4,eyeSquintLeft:.15,eyeSquintRight:.15},
-};
 const HEIGHT=.94;   // con i tacchi arriva a circa un metro e 74
 export const STATE_COLORS={idle:0x39c8ff,listening:0x2be8c0,thinking:0xa97bff,speaking:0xff7fb8};
 
@@ -40,7 +33,7 @@ const HAIR_LIGHT=`{vec3 T=normalize(vFilo+vec3(1e-6));
 const EYE_DEPTH=`{vec2 c=distance(vMapUv,vec2(.708,.2998))<.2?vec2(.708,.2998):vec2(.292,.708),d=(vMapUv-c)/.1211;float q=length(d),in_=1.-smoothstep(.85,1.05,q);
   vec3 px=dFdx(-vViewPosition),py=dFdy(-vViewPosition);vec2 ux=dFdx(vMapUv),uy=dFdy(vMapUv);float det=ux.x*uy.y-uy.x*ux.y;vec3 T=normalize((px*uy.y-py*ux.y)*sign(det)+1e-9),B=normalize((py*ux.x-px*uy.x)*sign(det)+1e-9),N=normalize(cross(px,py)),V=normalize(vViewPosition);
   vec2 v=vec2(dot(V,T),dot(V,B))/max(.35,abs(dot(V,N)));vec3 L=directionalLights[0].direction;vec2 l=vec2(dot(L,T),dot(L,B));
-  vec4 t=texture2D(map,vMapUv-v*.022*in_*(1.-q*q*.6));diffuseColor.rgb=diffuse*t.rgb;
+  vec2 w=vMapUv-v*.022*in_*(1.-q*q*.6)-c;float k=length(w)/.1211,r=.36*uPupil;w*=k<r?1./uPupil:k<1.?(.36+(k-r)*.64/(1.-r))/max(k,1e-4):1.;vec4 t=texture2D(map,c+w);diffuseColor.rgb=diffuse*t.rgb;
   diffuseColor.rgb*=1.+in_*(.12+.62*clamp(dot(d,-normalize(l+1e-5)),-.6,1.));
   vec2 e=vec2(abs(vRest.x)-.0315,vRest.y-1.6541);diffuseColor.rgb*=(1.-.62*smoothstep(-.0005,.0075,e.y))*(1.-.45*smoothstep(.007,.0145,abs(e.x)))*(1.-.25*smoothstep(.004,.008,-e.y));}`;
 const EYE_WET=`{vec3 V=geometryViewDir;float a=pow(max(0.,dot(normal,normalize(V+normalize(vec3(-.34,.30,.75))))),1400.),b=pow(max(0.,dot(normal,normalize(V+normalize(vec3(.5,-.35,.8))))),260.);
@@ -49,10 +42,10 @@ const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.075*smoothstep(.47,.
 export class Avatar{
   constructor(){
     this.root=new THREE.Group();
-    this.u={uGlow:{value:new THREE.Color(STATE_COLORS.idle)},uLevel:{value:0},uTime:{value:0},uReveal:{value:99}};
+    this.u={uGlow:{value:new THREE.Color(STATE_COLORS.idle)},uLevel:{value:0},uTime:{value:0},uReveal:{value:99},uPupil:{value:1}};
     this.glowTarget=new THREE.Color(STATE_COLORS.idle);
-    this.state='idle';this.expr='neutro';this.exprUntil=0;this.morphs={};this.t=0;
-    this.blinkAt=2;this.blink=0;this.wink=0;this.sacc=new THREE.Vector2();this.saccAt=0;
+    this.state='idle';this.expr='neutro';this.viso=new Face();this.tic={a:0,b:0,c:0,at:0};this.punch=0;this.lev=0;this.exprUntil=0;this.morphs={};this.t=0;
+    this.blinkAt=2;this.blink=0;this.sacc=new THREE.Vector2();this.saccAt=0;
     this.yaw=0;this.lookYaw=0;this.lookPitch=0;this.target=null;this.facing=false;this.spin=0;this.walkW=0;this.waveT=-1;this.talk=0;
     this.visemes=[];this.audioLevel=()=>0;this.audioTime=()=>0;this.onArrive=null;
   }
@@ -77,6 +70,8 @@ export class Avatar{
       if(o.name==='face')o.material=this.faceMat(m.map);
       else if(o.name==='eyes')o.material=this.eyeMat(m.map,iris);
       else if(o.name==='lashes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xffffff,roughness:.8,side:2,alphaTest:.35,alphaToCoverage:true}));
+      else if(o.name==='tongue')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xf2e2de,roughness:.62,envMapIntensity:.18,side:2}));
+      else if(o.name==='lingua'){this.lingua=o;o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xf2e2de,roughness:.5,envMapIntensity:.3}))}
       else if(o.name==='hair'){o.material=this.hairMat(m.map);this.filo(o.geometry);this.hair=o}
       else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xb8b0aa,roughness:.35,envMapIntensity:.5,side:2}));
     });
@@ -114,7 +109,7 @@ vFilo=normalMatrix*mat3(bindMatrixInverse*skinMatrix*bindMatrix)*filo;
 vFilo=normalMatrix*filo;
 #endif
 `:''));
-      s.fragmentShader='varying vec3 vRest;varying float vWorldY;uniform vec3 uGlow;uniform float uLevel,uTime,uReveal;\n'+(ao?'varying float vAO;':'')+(/vFilo/.test(light)?'varying vec3 vFilo;':'')+(/vOrlo/.test(frag)?'varying float vOrlo;':'')+pre+'\n'+s.fragmentShader
+      s.fragmentShader='varying vec3 vRest;varying float vWorldY;uniform vec3 uGlow;uniform float uLevel,uTime,uReveal,uPupil;\n'+(ao?'varying float vAO;':'')+(/vFilo/.test(light)?'varying vec3 vFilo;':'')+(/vOrlo/.test(frag)?'varying float vOrlo;':'')+pre+'\n'+s.fragmentShader
         .replace('#include <map_fragment>','#include <map_fragment>\n'+GLSL_REVEAL+frag)
         .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n'+rough)
         .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+emis+GLSL_EDGE)
@@ -174,12 +169,16 @@ vFilo=normalMatrix*filo;
   }
   shoeMat(){return this.patch(new THREE.MeshStandardMaterial({color:0x0b0a0b,roughness:.42,metalness:0,envMapIntensity:1,side:2}),{ao:true});}
   setState(s){this.state=s;this.glowTarget.set(STATE_COLORS[s]??STATE_COLORS.idle);}
-  setExpression(n,sec=5){if(EXPR[n]){this.expr=n;this.exprUntil=this.t+sec;}}
+  setExpression(n,sec=5){if(FACES[n]){this.expr=n;this.exprUntil=this.t+sec;}}
+  // Una frase comincia: se il testo ha un tono, il viso lo prende. I marcatori della frase arrivano dopo e prevalgono
+  feel(text){const e=feel(text);if(e)this.setExpression(e,4.5)}
+  // Muscoli del viso composti dal cervello, per esempio "viso sopraccigliosx=80 sguardo=alto"
+  setFace(text){const c=parseFace(text);if(c)this.viso.play(c,this.t);return !!c}
   gesture(n){
     if(n==='saluta')this.waveT=0;
     else if(n==='annuisce')this.playAdd('agree');
     else if(n==='nega')this.playAdd('headShake');
-    else if(n==='occhiolino')this.wink=1;
+    else if(n==='occhiolino')this.setFace('viso palpebrasx=100 guanciasx=60 angolosx=62 palpebradx=0 t=0.11 pausa=0.2');
     else this.setExpression(n);
   }
   // Movimento composto dal cervello, per esempio "corpo braccia=su pausa=1"
@@ -250,6 +249,8 @@ vFilo=normalMatrix*filo;
     this.headWorld(v2);v1.sub(v2).applyAxisAngle(Y,-this.root.rotation.y);v1.y-=.07;const D=body.D,Di=D.clone().invert();v1.applyQuaternion(Di);const dist=Math.hypot(v1.x,v1.z);
     let gy=Math.atan2(v1.x,v1.z),gp=Math.atan2(v1.y,Math.max(dist,.3));this.lost=Math.abs(gy)>(this.lost?1.75:2);if(this.lost){gy=0;gp=0}
     if(this.state==='thinking'){gy+=.28;gp+=.2}
+    // se guarda altrove, la testa accompagna un poco gli occhi
+    this.viso.update(dt);const eye=this.viso.eye;if(eye?.both){gy+=-eye.dx[0]*.16*eye.w;gp+=eye.dx[1]*.12*eye.w}
     const hw=body.head,rd=Math.PI/180,hy=lerp(clamp(gy,-.95,.95)*(this.target?.5:1),-body.cur.testagira*rd,hw),hp=lerp(clamp(gp,-.45,.45),-body.cur.testachina*rd,hw),hs=lerp(4.5,22,hw);
     this.lookYaw=damp(this.lookYaw,hy,hs,dt);this.lookPitch=damp(this.lookPitch,hp,hs,dt);
     const tilt=body.cur.testapiega*rd+Math.sin(t*.31)*.05+(this.state==='listening'?.07:0)+(speaking?Math.sin(t*1.9)*.025:0),nod=speaking?Math.sin(t*2.7)*.03*(.4+u.uLevel.value):0;
@@ -261,15 +262,16 @@ vFilo=normalMatrix*filo;
   }
   face(dt,ey,ep,level){
     const t=this.t,m={};if(t>this.exprUntil)this.expr=this.state==='thinking'?'pensa':'neutro';
-    Object.assign(m,EXPR[this.expr]);
+    // espressione di fondo, con piccole variazioni: un viso vero non è mai fermo né simmetrico
+    Object.assign(m,EXP[this.expr]||=formOf(this.expr));
+    const live=this.state==='speaking'?1:.45,c=this.tic;if(t>c.at){c.a=(Math.random()-.4)*.22;c.b=(Math.random()-.4)*.16;c.c=(Math.random()-.5)*.12;c.at=t+1.2+Math.random()*2.6}
+    this.punch=Math.max(damp(this.punch,0,3.5,dt),clamp((level-this.lev)*2.2,0,1));this.lev=damp(this.lev,level,3,dt);   // le sopracciglia sottolineano gli accenti della voce
+    const up=(k,v)=>m[k]=clamp((m[k]||0)+v,0,1);up('browOuterUpLeft',c.a*live+this.punch*.16);up('browOuterUpRight',c.b*live+this.punch*.16);up('browInnerUpLeft',this.punch*.14);up('browInnerUpRight',this.punch*.14);up('mouthSmileLeft',c.c*live*.5);up('mouthSmileRight',-c.c*live*.5);
     if(t>this.saccAt){this.sacc.set((Math.random()-.5)*.09,(Math.random()-.5)*.06);this.saccAt=t+.6+Math.random()*2}
-    const lx=clamp((ey+this.sacc.x)/.5,-1,1),ly=clamp((ep+this.sacc.y)/.45,-1,1);
-    m.eyeLookOutLeft=m.eyeLookInRight=Math.max(0,lx);m.eyeLookInLeft=m.eyeLookOutRight=Math.max(0,-lx);
-    m.eyeLookUpLeft=m.eyeLookUpRight=Math.max(0,ly);m.eyeLookDownLeft=m.eyeLookDownRight=Math.max(0,-ly);
-    if(t>this.blinkAt){this.blink=1;this.blinkAt=t+2+Math.random()*4}
-    this.blink=Math.max(0,this.blink-dt*6);this.wink=Math.max(0,this.wink-dt*1.6);
-    const b=Math.sin(Math.min(1,this.blink)*Math.PI);m.eyeBlinkRight=b;m.eyeBlinkLeft=Math.max(b,Math.sin(this.wink*Math.PI));
-    if(this.wink>0){m.mouthSmileLeft=.7;m.cheekSquintLeft=.6}
+    const lx=clamp((ey+this.sacc.x)/.5,-1,1),ly=clamp((ep+this.sacc.y)/.45,-1,1),E=this.viso.eye;
+    for(const [s,q] of [['Left','sx'],['Right','dx']]){ // positivo: verso la sua sinistra
+      const x=E?lerp(lx,-E[q][0],E[q][2]):lx,y=E?lerp(ly,E[q][1],E[q][2]):ly,out=s==='Left'?x:-x;
+      m['eyeLookOut'+s]=Math.max(0,out);m['eyeLookIn'+s]=Math.max(0,-out);m['eyeLookUp'+s]=Math.max(0,y);m['eyeLookDown'+s]=Math.max(0,-y)}
     // labiale: dai tempi delle lettere se ci sono, altrimenti dal volume
     let has=false;const at=this.audioTime();
     while(this.visemes.length&&this.visemes[0].t1<at-.08)this.visemes.shift();
@@ -277,8 +279,15 @@ vFilo=normalMatrix*filo;
       if(k>0){has=true;m['viseme_'+v.v]=Math.max(m['viseme_'+v.v]||0,k*v.w);if(v.j)m.jawOpen=Math.max(m.jawOpen||0,k*v.j)}}
     if(!has&&level>.02){m.jawOpen=Math.max(m.jawOpen||0,Math.min(.22,level*.35));m.viseme_aa=Math.min(.4,level*.5);m.viseme_O=.2*level*(.5+.5*Math.sin(t*7))}
     if((has||level>.02)&&m.mouthSmileLeft){const s=(m.mouthSmileLeft+m.mouthSmileRight)*.3;m.mouthSmileLeft=m.mouthSmileRight=s}
-    for(const k of new Set([...Object.keys(this.morphs),...Object.keys(m)])){const f=/^viseme|jaw/.test(k)?26:/Blink/.test(k)?60:/eyeLook/.test(k)?24:7;this.morphs[k]=damp(this.morphs[k]||0,m[k]||0,f,dt)}
-    for(const o of this.faceMeshes)for(const k in this.morphs){const i=o.morphTargetDictionary[k];if(i!==undefined)o.morphTargetInfluences[i]=this.morphs[k]<.002?0:this.morphs[k]}
+    // muscoli comandati dal cervello: prevalgono sull'espressione, la bocca lascia spazio alle sillabe
+    this.say=damp(this.say||0,has||level>.02?1:0,14,dt);const by=this.viso.apply(m,this.say);
+    // battito: chiude gli occhi che non sono già comandati
+    if(t>this.blinkAt){this.blink=1;this.blinkAt=t+2+Math.random()*4}this.blink=Math.max(0,this.blink-dt*6);const b=Math.sin(Math.min(1,this.blink)*Math.PI);
+    for(const s of ['Left','Right'])m['eyeBlink'+s]=Math.max(m['eyeBlink'+s]||0,b*(this.viso.c['palpebra'+(s==='Left'?'sx':'dx')]?.w>.5&&!this.viso.hold?0:1));
+    this.u.uPupil.value=damp(this.u.uPupil.value,1+.32*(m.pupil||0)+Math.sin(t*.9)*.015,5,dt);
+    for(const k of new Set([...Object.keys(this.morphs),...Object.keys(m)])){const f=/^viseme|jaw/.test(k)?26:/Blink/.test(k)?60:/eyeLook/.test(k)?24:by[k]?22:7;this.morphs[k]=damp(this.morphs[k]||0,m[k]||0,f,dt)}
+    for(const o of this.faceMeshes)for(const k in this.morphs){const i=o.morphTargetDictionary[k];if(i!==undefined)o.morphTargetInfluences[i]=Math.abs(this.morphs[k])<.002?0:this.morphs[k]*(/^tongue(Up|L|R)/.test(k)?clamp(this.morphs.tongueOut||0,0,1):1)}
+    if(this.lingua)this.lingua.visible=(this.morphs.tongueOut||0)>.02;
   }
 }
 
