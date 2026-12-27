@@ -5,6 +5,14 @@ const STRUCT=new Set(['floor','ceiling','wall','global mesh']);
 const ALIAS={sofa:'couch',armchair:'chair',stool:'chair',cabinet:'storage'};
 const SEAT=new Set(['couch','chair','bed','posto']);
 const FLAT=new Set(['door','window','wall art']);
+const MANY={divano:'divani',tavolo:'tavoli',scrivania:'scrivanie',sedia:'sedie',letto:'letti',scaffale:'scaffali',mobile:'mobili',schermo:'schermi',lampada:'lampade',pianta:'piante',porta:'porte',finestra:'finestre',quadro:'quadri','posto a sedere':'posti a sedere'};
+const NUM={un:1,uno:1,una:1,due:2,tre:3,quattro:4,cinque:5,sei:6,sette:7,otto:8,nove:9,dieci:10},ORD=['prim','second','terz','quart','quint','sest','settim','ottav','non','decim'];
+// "al terzo divano", "divano tre", "divano numero 3" → ["divano",3]
+export function spoken(s){
+  let n=0;const w=[];for(const t of s.toLowerCase().replace(/[’']/g,' ').replace(/([a-zà-ù])(\d)/g,'$1 $2').split(/[^a-zà-ù0-9]+/).filter(Boolean)){
+    const o=ORD.findIndex(r=>t===r+'o'||t===r+'a');if(/^\d+$/.test(t))n=+t;else if(o>=0)n=o+1;else if(w.length&&NUM[t])n=NUM[t];else if(!/^(il|lo|la|l|i|gli|le|al|allo|alla|sul|sulla|sullo|sull|del|della|numero|n|un|uno|una)$/.test(t))w.push(t)}
+  return [w.join(' '),n];
+}
 const CELL=.1,BODY=.28,v=new THREE.Vector3(),m=new THREE.Matrix4(),inv=new THREE.Matrix4();
 
 const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
@@ -78,7 +86,7 @@ function floorHeight(raw){
 }
 
 export class Room{
-  constructor(){this.group=new THREE.Group();this.lines=new THREE.Group();this.group.add(this.lines);this.items=[];this.surf=[];this.flat=[];this.grid=null;this.sig='';this.next=0;this.floor=0;
+  constructor(){this.group=new THREE.Group();this.lines=new THREE.Group();this.group.add(this.lines);this.items=[];this.surf=[];this.flat=[];this.grid=null;this.sig='';this.next=0;this.floor=0;this.poses=new WeakMap();this.nums=new WeakMap();this.past=[];
     this.mat=new THREE.MeshBasicMaterial({colorWrite:false,side:THREE.DoubleSide});
     // La scansione grezza è irregolare vicino a terra: lì non deve mai coprire le scarpe
     this.low={value:0};this.feet={value:new THREE.Vector3()};this.reach={value:LOW};this.radius={value:.6};
@@ -92,7 +100,8 @@ export class Room{
   update(frame,ref,time){
     if(!frame||!ref||time<this.next)return false;this.next=time+(this.known?2000:250);
     const raw=[];let sig='';
-    const add=(o,space,kind)=>{const pose=frame.getPose(space,ref);if(!pose)return;const M=pose.transform.matrix;sig+=(o.semanticLabel||'')+o.lastChangedTime+[M[0],M[2],M[12],M[13],M[14]].map(x=>x.toFixed(2))+';';raw.push({o,kind,M})};
+    const add=(o,space,kind)=>{const pose=frame.getPose(space,ref),M=pose?pose.transform.matrix:this.poses.get(o);if(!M)return;this.poses.set(o,M); // se la posizione manca per un attimo vale l'ultima
+      sig+=(o.semanticLabel||'')+o.lastChangedTime+[M[0],M[2],M[12],M[13],M[14]].map(x=>x.toFixed(2))+';';raw.push({o,kind,M})};
     try{frame.detectedMeshes?.forEach(o=>add(o,o.meshSpace,'mesh'));frame.detectedPlanes?.forEach(o=>add(o,o.planeSpace,'plane'));}catch{return false}
     if(!raw.length||sig===this.sig)return false;this.clear();this.sig=sig;this.next=time+2000;this.build(raw);return true;
   }
@@ -114,13 +123,22 @@ export class Room{
     this.flat=all.filter(i=>i.kind==='plane'&&SEAT.has(i.label));
     // lo stesso mobile può arrivare sia come volume sia come piano: vince il volume
     const meshes=all.filter(i=>i.kind==='mesh'&&!STRUCT.has(i.label));
-    this.items=all.filter(i=>i.kind==='mesh'||STRUCT.has(i.label)||!meshes.some(k=>k.label===i.label&&distPoly(...i.center,k.foot)<.1));
+    this.items=all.filter(i=>i.kind==='mesh'||STRUCT.has(i.label)||!meshes.some(k=>k.label===i.label&&distPoly(...i.center,k.foot)<.1&&apart(i,k)<.6));
     this.surf=this.surfaces(all,F);this.items.push(...this.guessSeats());
-    const count={};for(const i of this.items)if(!STRUCT.has(i.label)){const n=IT[i.label]||i.label;count[n]=(count[n]||0)+1;i.name=n;i.n=count[n]}
+    const count=this.number();
     for(const i of this.items)if(i.name&&count[i.name]>1)i.name+=' '+i.n;
     this.grid=new Grid(this.items);
     for(const i of this.items)if(i.label!=='posto')this.occluder(i);
     this.tags();
+  }
+  // Ogni mobile tiene il suo numero anche quando la stanza viene riletta in un altro ordine
+  number(){
+    const count={},used={},L=this.items.filter(i=>!STRUCT.has(i.label));
+    const take=(i,n)=>{const u=used[i.name]||=new Set();if(!n||u.has(n))return;u.add(n);i.n=n};
+    for(const i of L){i.name=IT[i.label]||i.label;count[i.name]=(count[i.name]||0)+1;if(i.o)take(i,this.nums.get(i.o))}
+    for(const i of L)if(!i.n)take(i,this.past.find(q=>q.name===i.name&&Math.hypot(q.x-i.center[0],q.z-i.center[1])<.4)?.n);
+    for(const i of L){for(let n=1;!i.n;n++)take(i,n);if(i.o)this.nums.set(i.o,i.n)}
+    this.past=L.map(i=>({name:i.name,n:i.n,x:i.center[0],z:i.center[1]}));return count;
   }
   occluder(it){
     if(it.label==='floor'||it.label==='ceiling'||FLAT.has(it.label)||it.top<LOW)return;let g;
@@ -187,7 +205,8 @@ export class Room{
   // La seduta più vicina con quel nome, o una qualsiasi
   findSeat(name,from){
     const L=this.items.filter(i=>SEAT.has(i.label)),q=(name||'').trim().toLowerCase(),d=i=>distPoly(...from,i.foot);if(!L.length)return null;
-    const it=q&&this.find(q);if(it&&SEAT.has(it.label))return it;const g=L.filter(i=>i.label==='posto');
+    const [w,n]=spoken(q),G=n?[]:L.filter(i=>i.name.replace(/ \d+$/,'')===w);if(G.length)return G.sort((a,b)=>d(a)-d(b))[0];
+    const it=q&&this.find(q);if(it&&SEAT.has(it.label))return it;if(n&&L.some(i=>i.name.replace(/ \d+$/,'')===w))return null;const g=L.filter(i=>i.label==='posto');
     if(q&&!/post|sedut|seder|qualsiasi/.test(q))return g.sort((a,b)=>d(a)-d(b))[0]||null;return L.sort((a,b)=>d(a)-d(b))[0];
   }
   // Da sedute le parti finte del mobile (il volume pieno) non devono coprirla
@@ -204,18 +223,25 @@ export class Room{
   get seats(){return this.items.filter(i=>SEAT.has(i.label)).map(i=>i.name)}
   find(name){
     name=name.trim().toLowerCase();const L=this.items.filter(i=>i.name);
-    return L.find(i=>i.name===name)||L.find(i=>i.name.startsWith(name))||L.find(i=>name.startsWith(i.name.replace(/ \d+$/,'')));
+    const base=i=>i.name.replace(/ \d+$/,''),[w,n]=spoken(name),one=L.find(i=>i.name===name)||L.find(i=>i.name===w+' '+n);if(one)return one;
+    const G=L.filter(i=>base(i)===w);if(n&&G.length>1)return null;   // chiede un numero che non c'è: meglio non andare da un altro
+    return G[0]||(w&&(L.find(i=>i.name.startsWith(w))||L.find(i=>w.startsWith(base(i)))))||undefined;
   }
   path(from,to,avoid){return this.grid?.route(from,(x,z)=>Math.hypot(x-to[0],z-to[1]),avoid)||null}
   pathTo(item,from,user){return this.grid.route(from,(x,z)=>distPoly(x,z,item.foot)+.12*Math.hypot(x-user[0],z-user[1]),user)}
   // Descrizione per Claude, dal punto di vista della persona
   describe(user,yaw,robot,where){
     const side=(x,z)=>{const a=Math.atan2(x-user[0],z-user[1]),d=Math.atan2(Math.sin(a-yaw),Math.cos(a-yaw))*180/Math.PI;return Math.abs(d)<35?'davanti':Math.abs(d)>145?'dietro':d>0?'a sinistra':'a destra'};
-    const L=this.items.filter(i=>i.name&&!/^oggetto/.test(i.name)).slice(0,25);if(!L.length)return 'Vedi la stanza, ma non riconosci nessun mobile.';
+    const all=this.items.filter(i=>i.name&&!/^oggetto/.test(i.name)),far=i=>distPoly(...robot,i.foot);
+    // i mobili ci sono sempre tutti; porte, finestre e quadri solo i più vicini
+    const flat=new Set(all.filter(i=>FLAT.has(i.label)).sort((a,b)=>far(a)-far(b)).slice(0,12)),L=all.filter(i=>!FLAT.has(i.label)||flat.has(i));if(!L.length)return 'Vedi la stanza, ma non riconosci nessun mobile.';
     const near=L.map(i=>[distPoly(...robot,i.foot),i]).sort((a,b)=>a[0]-b[0])[0],S=this.seats;
-    return `Attorno a te: ${L.map(i=>i.name+(where?` (${side(...i.center)} rispetto alla persona)`:'')).join(', ')}. ${S.length?`Puoi sederti su: ${S.join(', ')}.`:'Non c\'è nulla su cui sederti.'}${where&&near[0]<.9?` Sei accanto a: ${near[1].name}.`:''}`;
+    const kinds=new Map();for(const i of L){const b=i.name.replace(/ \d+$/,'');kinds.set(b,[...(kinds.get(b)||[]),i])}
+    const one=i=>i.name+(where?` (${side(...i.center)} rispetto alla persona)`:'');
+    return `Attorno a te, adesso: ${[...kinds].map(([b,g])=>g.length>1?`${g.length} ${MANY[b]||b}, cioè ${g.sort((a,b)=>a.n-b.n).map(one).join(', ')}`:one(g[0])).join('; ')}. ${S.length?`Puoi sederti su: ${S.join(', ')}.`:'Non c\'è nulla su cui sederti.'}${where&&near[0]<.9?` Sei accanto a: ${near[1].name}.`:''}`;
   }
 }
+const apart=(a,b)=>{const p=rect(a.foot),q=rect(b.foot);return Math.hypot(p.x-q.x,p.z-q.z)};
 const clampN=(x,a,b)=>Math.min(b,Math.max(a,x));
 // Rettangolo più piccolo che contiene la pianta: centro, asse u, lati a (lungo u) e b
 function rect(h){let best=null;for(let i=0;i<h.length;i++){const p=h[i],q=h[(i+1)%h.length],L=Math.hypot(q[0]-p[0],q[1]-p[1]);if(L<1e-4)continue;const ux=(q[0]-p[0])/L,uz=(q[1]-p[1])/L,U=h.map(k=>k[0]*ux+k[1]*uz),W=h.map(k=>-k[0]*uz+k[1]*ux),u0=Math.min(...U),u1=Math.max(...U),w0=Math.min(...W),w1=Math.max(...W),A=(u1-u0)*(w1-w0);

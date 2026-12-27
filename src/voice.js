@@ -118,7 +118,7 @@ export class Voice{
         }else await this.playBrowser(j,gen);
       }catch(e){this.onError('Voce: '+e.message)}
     }
-    if(gen!==this.gen)return;this.running=false;this.speaking=false;this.fake=null;this.onEnd();
+    if(gen!==this.gen)return;this.running=false;this.speaking=false;this.fake=null;if(this.jobs.length){this.pump();return}this.onEnd();
   }
   async drain(gen){while(gen===this.gen&&this.next>this.ctx.currentTime)await new Promise(r=>setTimeout(r,40));}
   async request(j,prev){

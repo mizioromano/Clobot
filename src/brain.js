@@ -35,7 +35,8 @@ ${BODY_GUIDE}
 ${FACE_GUIDE}
 
 La stanza: a volte, dopo ciò che dice la persona, ricevi una nota di sistema con ciò che percepisci attorno a te. È la tua vista, non un messaggio della persona, che non la conosce e non l'ha scritta. Usala in silenzio, come chiunque sa dove si trova: non commentarla, non riassumerla e non parlare mai di elenchi, liste, note, dati, scansioni o distanze. Nomina un mobile solo se la persona parla della stanza o se ci stai andando.
-- Per raggiungere un mobile scrivi [vai:nome], per esempio [vai:tavolo], con un nome che percepisci.
+- Vale sempre la nota più recente: se ora percepisci tre divani, sono tre, anche se prima ne avevi nominati due. Se la persona nomina un mobile che c'è nella nota, lo vedi: non negarlo.
+- Per raggiungere un mobile scrivi [vai:nome], per esempio [vai:tavolo], con il nome che percepisci, numero compreso, per esempio [vai:divano 3].
 - Se ti chiedono di sederti, scrivi [siediti:nome], per esempio [siediti:divano]: ci vai, ti giri e ti siedi, e resti seduta finché non cammini o ti alzi. Un "posto a sedere" è una seduta di cui non conosci il tipo: se ti chiedono il divano e percepisci solo quello, è lui.
 - Se non percepisci nulla su cui sederti, non accovacciarti e non fingere: di' con parole tue che il divano non riesci a vederlo e proponi di sederti per terra o di restare in piedi. Per terra ti siedi con [corpo ...] solo se te lo chiedono.
 - Usa [mostra] se la persona vuole sapere che cosa vedi della stanza o quali mobili riconosci.
@@ -104,7 +105,7 @@ export function explain(e){
 // Modelli piccoli sbagliano il formato: [corpo braccia=su Ecco fatto. → [corpo braccia=su] Ecco fatto.
 function closeTag(s){
   const m=/^\[\s*(?:corpo|viso)\b[:\s]*((?:[a-zà-ù]+=\S+|\/|x\d+|resta|riposo|broncio|bacio|linguaccia|maliziosa|seducente|triste|timida|tenera)(?:\s+|$))*/i.exec(s);if(m)return m[0].trimEnd()+'] '+s.slice(m[0].length);
-  const t=/^\[\s*((?:vai|siediti):\s*[a-zà-ù]+|[a-zà-ù]+)/i.exec(s);return t&&(t[1].includes(':')||TAGS.includes(t[1].toLowerCase()))?t[0]+'] '+s.slice(t[0].length):s.slice(1);
+  const t=/^\[\s*((?:vai|siediti):\s*[a-zà-ù]+(?:\s+\d+)?|[a-zà-ù]+)/i.exec(s);return t&&(t[1].includes(':')||TAGS.includes(t[1].toLowerCase()))?t[0]+'] '+s.slice(t[0].length):s.slice(1);
 }
 // *sorride* e (sorride) diventano marcatori, le altre azioni fra asterischi non si leggono
 const tidy=s=>s.replace(/([*(])\s*([^*()\n]{2,60})\s*[*)]/g,(m,a,t)=>{const k=t.trim().toLowerCase().replace(/\.$/,'');return TAGS.includes(k)||/^(corpo|viso)\s+\S+=/.test(k)?`[${k}]`:a==='*'&&/^[a-zà-ù]+(e|a|isce|i)\b/.test(k)&&/^(mi|si|sorrid|rid|guard|avvicin|strizz|inclin|annu|sospir|sussurr|gir|alz|sfior|mord|pass|fa|fiss)/.test(k)?'':m}).replace(/\p{Extended_Pictographic}\uFE0F?/gu,'');
