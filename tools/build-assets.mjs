@@ -50,10 +50,12 @@ function filterPrimitive(doc,prim,keep){
       if(n.getName()==='hair')ao('hair');
       if(n.getName()==='lashes'){const P=p.getAttribute('POSITION').getArray(),E=root.listNodes().find(x=>/high-poly|^eyes$/.test(x.getName())).getMesh().listPrimitives()[0].getAttribute('POSITION').getArray();let y=0;for(let i=1;i<E.length;i+=3)y+=E[i]*3/E.length;filterPrimitive(doc,p,i=>P[i*3+1]>y-.0045)}   // sotto poche ciglia
       if(n.getName()==='face'){const pos=p.getAttribute('POSITION').getArray();
-        filterPrimitive(doc,p,i=>pos[i*3+1]>1.448&&(pos[i*3+1]>1.54||Math.abs(pos[i*3])<0.1));
+        // sul collo tiene proprio i triangoli che al corpo mancano
+        const P0=arr('base_p'),BV=arr('base_volto'),zona=[];for(let i=0;i<BV.length;i++)if(P0[i*3+1]>1.38&&P0[i*3+1]<1.58&&Math.abs(P0[i*3])<.14)zona.push(i);
+        filterPrimitive(doc,p,i=>{const x=pos[i*3],y=pos[i*3+1],z=pos[i*3+2];if(y>1.55)return true;if(y<1.40||Math.abs(x)>.12)return false;let b=0,d=9;for(const j of zona){const e=(P0[j*3]-x)**2+(P0[j*3+1]-y)**2+(P0[j*3+2]-z)**2;if(e<d){d=e;b=j}}return BV[b]>0});
         // pesi di testa, collo e petto presi dal corpo, così il collo si piega senza fessure
         const bp=arr('base_p'),bw=arr('base_w'),q=p.getAttribute('POSITION').getArray(),W=new Float32Array(q.length),near=[];
-        for(let i=0;i<bp.length/3;i++)if(bp[i*3+1]>1.44&&Math.abs(bp[i*3])<.12)near.push(i);
+        for(let i=0;i<bp.length/3;i++)if(bp[i*3+1]>1.40&&Math.abs(bp[i*3])<.12)near.push(i);
         for(let v=0;v<q.length/3;v++){if(q[v*3+1]>1.63){W[v*3]=1;continue}let b=0,bd=9;for(const i of near){const d=(bp[i*3]-q[v*3])**2+(bp[i*3+1]-q[v*3+1])**2+(bp[i*3+2]-q[v*3+2])**2;if(d<bd){bd=d;b=i}}
           const t=bw[b*3]+bw[b*3+1]+bw[b*3+2]||1;for(let k=0;k<3;k++)W[v*3+k]=t>.01?bw[b*3+k]/t:+(k===0)}
         p.setAttribute('_COLLO',doc.createAccessor().setType('VEC3').setArray(W).setBuffer(root.listBuffers()[0]));ao('face');}
@@ -68,14 +70,20 @@ function filterPrimitive(doc,prim,keep){
     if(/eye/.test(name)){
       const {data,info}=await img.resize(1024,1024).ensureAlpha().raw().toBuffer({resolveWithObject:true});
       const em=Buffer.alloc(1024*1024*3);
-      for(const [cx,cy] of [[725,307],[299,725]])for(let y=cy-135;y<cy+135;y++)for(let x=cx-135;x<cx+135;x++){
-        const r=Math.hypot(x-cx,y-cy);if(r>124)continue;const o=(y*1024+x)*4,e=3*(y*1024+x);
-        const l=Math.min(1,(data[o]*.6+data[o+1]*.3+data[o+2]*.1)/70),limb=1-Math.max(0,(r-100)/24)*.75,pupil=r<41?0:Math.min(1,(r-41)/7);
-        const v=pupil*limb*(.45+.75*l),c=[66*v,34*v,19*v],ring=Math.max(0,1-Math.abs(r-106)/5);
-        for(let k=0;k<3;k++){data[o+k]=Math.min(255,c[k]);em[e+k]=255*ring}
+      // iride verde dipinta fibra per fibra: ambra attorno alla pupilla, verde, bordo scuro che sfuma nel bianco
+      let sd=11;const rn=()=>(sd=(sd*16807)%2147483647)/2147483647,fib=Array.from({length:3},(_,o)=>Array.from({length:[46,110,230][o]},rn)),mixc=(a,b,t)=>a.map((v,k)=>v+(b[k]-v)*t),sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+      const nz=(o,t)=>{const A=fib[o],n=A.length,u=((t%1)+1)%1*n,k=Math.floor(u),f=u-k;return A[k%n]*(1-f)+A[(k+1)%n]*f};
+      for(const [cx,cy] of [[725,307],[299,725]])for(let y=cy-140;y<cy+140;y++)for(let x=cx-140;x<cx+140;x++){
+        const r=Math.hypot(x-cx,y-cy);if(r>134)continue;const o=(y*1024+x)*4,e=3*(y*1024+x),q=r/124,t=Math.atan2(y-cy,x-cx)/(2*Math.PI);
+        const w=t+.010*Math.sin(q*9+nz(0,t)*6),f=.45*nz(0,w)+.35*nz(1,w+.003*q)+.30*nz(2,w),coll=.47+.05*(nz(0,t*1.0+.3)-.5);
+        let c=mixc([40,60,46],[122,142,102],sm(.25,.85,f));c=mixc(c,mixc([96,72,38],[158,130,76],f),(1-sm(coll-.10,coll+.08,q))*.85);
+        c=mixc(c,[150,162,120],.35*Math.exp(-(((q-coll)/.035)**2))*f);c=c.map(v=>v*(.86+.24*sm(.4,.8,q)));
+        c=mixc(c,[12,26,22],sm(.78,.98,q)*.88);c=mixc([3,3,4],c,sm(.285,.335,q+.012*(nz(1,t)-.5)));
+        const fine=1-sm(.955,1.075,q);em[e]=em[e+1]=em[e+2]=255*Math.max(0,1-Math.abs(q-.80)/.09)*(.35+.65*f);
+        for(let k=0;k<3;k++)data[o+k]=data[o+k]*(1-fine)+c[k]*fine;
       }
       await sharp(em,{raw:{width:1024,height:1024,channels:3}}).resize(512,512).webp({quality:85}).toFile(out+'/iris.webp');
-      img=sharp(data,{raw:{width:1024,height:1024,channels:4}}).resize(512,512);
+      img=sharp(data,{raw:{width:1024,height:1024,channels:4}});
     }else if(/skinned/.test(name))img=img.removeAlpha().resize(2048,2048);
     else if(/capelli/.test(name))img=img.resize(1024,512);
     else img=img.removeAlpha().resize(256,256);

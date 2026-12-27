@@ -14,7 +14,7 @@ bl = lambda a: np.column_stack([a[:, 0], -a[:, 2], a[:, 1]])
 ss = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
 
 TARGETS = {  # intensità; {s} vale per lato sinistro e destro
- 'head/head-oval': .15, 'cheek/{s}-cheek-bones-incr': .4, 'cheek/{s}-cheek-inner-decr': .15, 'chin/chin-bones-decr': .35,
+ 'head/head-oval': .45, 'chin/chin-width-decr': .35, 'chin/chin-triangle': .15, 'head/head-fat-decr': .15, 'cheek/{s}-cheek-bones-incr': .4, 'cheek/{s}-cheek-inner-decr': .15, 'chin/chin-bones-decr': .35,
  'eyes/{s}-eye-corner2-up': .3, 'eyes/{s}-eye-bag-decr': .5, 'nose/nose-hump-decr': .35, 'nose/nose-point-up': .3, 'nose/nose-width2-decr': .2,
  'mouth/mouth-lowerlip-volume-incr': .25, 'mouth/mouth-upperlip-volume-incr': .3, 'mouth/mouth-cupidsbow-incr': .2, 'forehead/forehead-scale-vert-decr': .2, 'neck/neck-double-decr': .5,
 }
@@ -104,15 +104,17 @@ class TPS:
     def U(s, Q): r2 = ((Q[:, None]-s.Z[None])**2).sum(-1); return np.where(r2 > 0, r2*np.log(np.maximum(r2, 1e-12)), 0)
     def __call__(s, Q): Z = (Q-s.c)/s.s; return np.concatenate([np.c_[s.U(z), np.ones(len(z)), z] @ s.w for z in np.array_split(Z, max(1, len(Z)//20000))])
 warp = TPS(np.r_[A, fix], np.r_[B, fix], .002)
+def ovale(q):                                        # mandibola che si stringe verso il mento
+    s = np.interp(q[:, 1], [1.50, 1.525, 1.555, 1.59, 1.63, 1.66], [.80, .80, .85, .92, .98, 1]); return np.column_stack([q[:, 0]*(1-(1-s)*ss(.008, .045, np.abs(q[:, 0]))), q[:, 1]])
 def fit(o):
-    p = co(o); e = np.zeros_like(p); e[:, :2] = (warp(p[:, :2])-p[:, :2])*(ss(-.01, .06, p[:, 2])*ss(1.50, 1.535, p[:, 1]))[:, None]; return e
+    p = co(o); e = np.zeros_like(p); e[:, :2] = (ovale(warp(p[:, :2]))-p[:, :2])*(ss(-.01, .06, p[:, 2])*ss(1.50, 1.535, p[:, 1]))[:, None]; return e
 for o in (face, lashes): move(o, fit(o))
 pe = co(eyes); de = np.zeros_like(pe)                # i bulbi seguono senza deformarsi
 for sg in (-1, 1): k = pe[:, 0]*sg > 0; c = (pe[k].min(0)+pe[k].max(0))/2; de[k, :2] = warp(c[None, :2])[0]-c[:2]
 move(eyes, de)
 for n in ('Human.teeth_base', 'Human.tongue01'):
     o = O[n]; p = co(o); e = np.zeros_like(p); c = np.array([[0, 1.5795]]); e[:, 1] = (warp(c)-c)[0, 1]+.0060; move(o, e)
-P = co(face); toPhoto = TPS(warp(A), G, .0005)
+P = co(face); toPhoto = TPS(ovale(warp(A)), G, .0005)
 
 # ---- pelle: a ogni pixel della texture corrisponde un punto 3D, e a questo un punto dell'immagine ----
 img = next(n.image for n in face.data.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and 'skinned' in n.image.name)
@@ -183,7 +185,7 @@ c1, c2 = sample(flat, g1), sample(flat, g2)
 skin = skin*(1-w1-w2)[:, None]+c1*w1[:, None]+c2*w2[:, None]
 # palpebre nascoste: niente occhio stampato sulla pelle quando sbatte le ciglia
 ap = np.maximum(sample(aper, g1), -99); skin = mix(skin, tone*np.array([.72, .64, .62]), soft(ss(-3.5, .5, ap), 1))
-ly = warp(np.array([[0, m(600, 902)[1]]]))[0, 1]; inside = ss(.0, -.35, N[:, 2])*(np.hypot(Q[:, 0]/.04, (Q[:, 1]-ly)/.02) < 1); skin = mix(skin, [.50, .20, .21], inside)
+ly = warp(np.array([[0, m(600, 902)[1]]]))[0, 1]; inside = (Q[:, 2] > .05)*ss(.0, -.35, N[:, 2])*(np.hypot(Q[:, 0]/.04, (Q[:, 1]-ly)/.02) < 1); skin = mix(skin, [.50, .20, .21], inside)
 # cuoio capelluto scuro sotto i capelli
 HL = lambda x: 1.722-1.9*np.abs(x-.004)**1.55-1.6*np.maximum(0, np.abs(x)-.058)
 hl = HL(Q[:, 0]); behind = ss(.058, .044, Q[:, 2])*ss(1.60, 1.625, Q[:, 1])*ss(.105, .03, Q[:, 2]); ear = np.abs(Q[:, 0]) > .079
@@ -209,24 +211,30 @@ CEN = np.array([0, 1.655, .012])
 def skull(dirv):
     h = tree.ray_cast(Vector(CEN+dirv*.3), Vector(-dirv)); return np.linalg.norm(np.array(h[0])-CEN) if h[0] else .1
 unit = lambda v: v/np.linalg.norm(v)
-vol = lambda u: .011*ss(-.35, .45, u)*(1-.30*u)          # i capelli si alzano dalla riga e dall'attaccatura
+vol = lambda u, attacco=False: .015*(ss(.0, .40, u) if attacco else 1)*(1-.45*u)          # i capelli si alzano dalla riga e dall'attaccatura
+def dietro(side, a, u, y1, p):                       # ciocche dietro: coprono la nuca, dall'orecchio al centro, e scendono sulla schiena
+    b = a if side > 0 else max(0, (a-.46)/.54); w = ss(1.53, 1.43, y1)
+    return np.array([side*(.086*(1-b)**.8+.004)*(1+.10*w), y1, -.018-.060*b**.7-(.060-.045*b)*w+.040*b*ss(1.38, 1.22, y1)])
 def guide(side, a, lift, tip, n=26, root=None):
     """side -1 destra di lei (davanti alla spalla), +1 sinistra (dietro l'orecchio). a: 0 davanti .. 1 dietro"""
     part = np.array([.010, 1.735+.010*math.sin(a*3), .098-.165*a]); d0 = unit((part if root is None else root)-CEN)
     az = side*math.radians((52+a*128) if side < 0 else (100+a*80)); d1 = unit(np.array([math.sin(az), -.10, math.cos(az)])); pts = []
     for u in np.linspace(0, 1, 11):
         fw_ = (.62 if side < 0 else .50)*(1-a)**1.5; q = unit(d0*(1-u)+d1*u+np.array([side*.45*u*(1-u), .20*u*(1-u), fw_*u*(1-u)*1.6]))
-        r = skull(q); pts.append(CEN+q*(min(r, .088 if abs(q[0]) > .8 else .15)+vol(u)+lift*(.25+.75*math.sin(min(1, u*1.5)*math.pi/2))))
+        r = skull(q); pts.append(CEN+q*(min(r, .088 if abs(q[0]) > .8 else .15)+vol(u, root is not None)+lift*(.25+.75*math.sin(min(1, u*1.5)*math.pi/2))))
     p = pts[-1].copy(); L = p[1]-tip; m_ = n-11
     front = side < 0 and a < .46
     for i in range(1, m_+1):
-        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.062-.052*(a/.46)-.012*u, y1, .075+.055*u-.11*a]) if front else np.array([(max(p[0]*.985, .080-.17*a) if side > 0 else p[0]*.985), y1, -.085-.055*u*(1 if a > .15 else .8)])
+        u = i/m_; y1 = pts[10][1]-L*u; tgt = np.array([-.062-.052*(a/.46)-.012*u, y1, .075+.055*u-.11*a]) if front else dietro(side, a, u, y1, p)
         k = .16 if front else .20; p = np.array([p[0]+(tgt[0]-p[0])*k, y1, p[2]+(tgt[2]-p[2])*k]); p = rest(p, .011+lift*.8); p[1] = min(p[1], pts[-1][1]-.002) if u < .98 else p[1]; pts.append(p.copy())
     pts = np.array(pts)
     for _ in range(3): pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])/4
     for i in range(12):                              # la lisciatura accorcia: riporta i punti fuori dal cranio
         d = pts[i]-CEN; r = np.linalg.norm(d); q = d/r
-        if d[1] > -.03: pts[i] = CEN+q*max(r, min(skull(q), .088 if abs(q[0]) > .8 else .15)+vol(min(1, i/10))+max(.0022, lift*(.35+.65*min(1, i/4))))
+        if d[1] > -.03: pts[i] = CEN+q*max(r, min(skull(q), .088 if abs(q[0]) > .8 else .15)+vol(min(1, i/10), root is not None)+max(.0022, lift*(.35+.65*min(1, i/4))))
+    for i in range(14):                              # sagoma tonda in alto: niente spigoli ai lati della testa
+        d = pts[i]-CEN; q = d/np.linalg.norm(d)
+        if d[1] > 0: r = 1/math.sqrt((q[0]/.106)**2+(q[1]/.139)**2+(q[2]/.165)**2); pts[i] = CEN+q*max(min(np.linalg.norm(d), r+lift*.5), min(skull(q), .15)+.002)
     return pts
 V, UV, FC, NR = [], [], [], []
 def ribbon(path, w, u0, u1, twist=0):
@@ -257,9 +265,9 @@ W, H = 1024, 512; tex = np.zeros((H, W, 4), np.float32); vv = np.linspace(0, 1, 
 for c in range(8):
     n = W//8; shade = np.zeros(n); cut = np.zeros(n)
     for f, am in ((9, .10), (30, .14), (n, .16)): shade += am*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, f), rng.uniform(-1, 1, f))
-    cut = .015+.10*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 26), rng.uniform(0, 1, 26))**1.5
+    cut = .004+.030*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 26), rng.uniform(0, 1, 26))**1.5
     ed = np.minimum(np.arange(n), n-1-np.arange(n))/n; edge = ss(0, .10, ed)*.9+np.interp(np.arange(n), np.linspace(0, n, 40), rng.uniform(0, .5, 40))
-    rad = 1-.045*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 30), rng.uniform(0, 1, 30))**1.4; al = ((vv > cut) & (vv < rad) & (edge+.35*(vv > .85) > .42)).astype(float); v = (.74+shade)*(.80+.20*ss(0, .5, vv))*(1-.25*ss(.9, 1, vv)); s = slice(c*n, (c+1)*n)
+    rad = 1-.045*np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 30), rng.uniform(0, 1, 30))**1.4; al = ss(0, .02, vv-cut)*((vv < rad) & (edge+.35*(vv > .85) > .42)); v = (.74+shade)*(.80+.20*ss(0, .5, vv))*(1-.25*ss(.9, 1, vv)); s = slice(c*n, (c+1)*n)
     v = v**2*.075; tex[:, s, 0] = v*1.0; tex[:, s, 1] = v*.86; tex[:, s, 2] = v*.84; tex[:, s, 3] = al
 hi = bpy.data.images.new('capelli', W, H, alpha=True); hi.pixels.foreach_set(np.clip(tex, 0, 1).ravel()); hi.pack()
 mt = bpy.data.materials.new('hair'); mt.use_nodes = True; nt = mt.node_tree; tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = hi; bs = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')

@@ -10,7 +10,7 @@ const q1=new THREE.Quaternion(),q2=new THREE.Quaternion(),q3=new THREE.Quaternio
 const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 
 const EXPR={
-  neutro:{mouthSmileLeft:.12,mouthSmileRight:.12,eyeWideLeft:.03,eyeWideRight:.03},
+  neutro:{mouthSmileLeft:.2,mouthSmileRight:.2,eyeSquintLeft:.16,eyeSquintRight:.16},
   sorride:{mouthSmileLeft:.34,mouthSmileRight:.34,cheekSquintLeft:.4,cheekSquintRight:.4,eyeSquintLeft:.3,eyeSquintRight:.3},
   seducente:{mouthSmileLeft:.32,mouthSmileRight:.18,eyeSquintLeft:.28,eyeSquintRight:.28,browOuterUpLeft:.4,browDownRight:.12},
   ride:{mouthSmileLeft:.62,mouthSmileRight:.62,jawOpen:.18,cheekSquintLeft:.7,cheekSquintRight:.7,eyeSquintLeft:.55,eyeSquintRight:.55},
@@ -37,7 +37,15 @@ const HAIR_LIGHT=`{vec3 T=normalize(vFilo+vec3(1e-6));
     vec3 C=i==0?directionalLights[0].color*.34:vec3(.42,.45,.5);float wrap=clamp((dot(N,L)+.35)/1.35,0.,1.);
     float a=dot(normalize(T+N*(n+.06)),H),b=dot(normalize(T+N*(n-.10)),H);
     reflectedLight.directSpecular+=C*wrap*(pow(sqrt(max(0.,1.-a*a)),160.)*vec3(.13,.12,.115)+pow(sqrt(max(0.,1.-b*b)),36.)*vec3(.05,.031,.023));}}`;
-const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.075*smoothstep(.47,.59,y)*step(y,1.12)*step(x,.27)+.018*step(1.12,y)*smoothstep(1.47,1.43,y)*smoothstep(.25,.20,x);vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
+const EYE_DEPTH=`{vec2 c=distance(vMapUv,vec2(.708,.2998))<.2?vec2(.708,.2998):vec2(.292,.708),d=(vMapUv-c)/.1211;float q=length(d),in_=1.-smoothstep(.85,1.05,q);
+  vec3 px=dFdx(-vViewPosition),py=dFdy(-vViewPosition);vec2 ux=dFdx(vMapUv),uy=dFdy(vMapUv);float det=ux.x*uy.y-uy.x*ux.y;vec3 T=normalize((px*uy.y-py*ux.y)*sign(det)+1e-9),B=normalize((py*ux.x-px*uy.x)*sign(det)+1e-9),N=normalize(cross(px,py)),V=normalize(vViewPosition);
+  vec2 v=vec2(dot(V,T),dot(V,B))/max(.35,abs(dot(V,N)));vec3 L=directionalLights[0].direction;vec2 l=vec2(dot(L,T),dot(L,B));
+  vec4 t=texture2D(map,vMapUv-v*.022*in_*(1.-q*q*.6));diffuseColor.rgb=diffuse*t.rgb;
+  diffuseColor.rgb*=1.+in_*(.12+.62*clamp(dot(d,-normalize(l+1e-5)),-.6,1.));
+  vec2 e=vec2(abs(vRest.x)-.0326,vRest.y-1.6514);diffuseColor.rgb*=(1.-.62*smoothstep(-.0005,.0075,e.y))*(1.-.45*smoothstep(.007,.0145,abs(e.x)))*(1.-.25*smoothstep(.004,.008,-e.y));}`;
+const EYE_WET=`{vec3 V=geometryViewDir;float a=pow(max(0.,dot(normal,normalize(V+normalize(vec3(-.42,.62,.75))))),1400.),b=pow(max(0.,dot(normal,normalize(V+normalize(vec3(.5,-.35,.8))))),260.);
+  reflectedLight.directSpecular+=vec3(1.)*a*2.2+vec3(.75,.85,1.)*b*.10;}`;
+const UNDER_DRESS='{float x=abs(position.x),y=position.y,b=.075*smoothstep(.47,.59,y)*step(y,1.12)*step(x,.27)+.045*step(1.12,y)*(1.-smoothstep(1.43,1.47,y)*(1.-smoothstep(.07,.095,x)))*(1.-smoothstep(.19,.25,x));vec4 c=projectionMatrix*(mvPosition-vec4(0.,0.,b,0.));gl_Position.z=c.z/c.w*gl_Position.w;}';
 export class Avatar{
   constructor(){
     this.root=new THREE.Group();
@@ -67,7 +75,7 @@ export class Avatar{
       if(o.morphTargetDictionary)this.faceMeshes.push(o);
       const m=o.material;
       if(o.name==='face')o.material=this.faceMat(m.map);
-      else if(o.name==='eyes')o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,alphaTest:.5,color:0xd9d0cb,roughness:.13,metalness:0,emissiveMap:iris,emissive:0xffffff,envMapIntensity:.55}),{emis:'totalEmissiveRadiance*=uGlow*(.55+.8*uLevel);'});
+      else if(o.name==='eyes')o.material=this.eyeMat(m.map,iris);
       else if(o.name==='lashes')o.material=this.patch(new THREE.MeshStandardMaterial({color:0x0a0708,roughness:.8,side:2}));
       else if(o.name==='hair'){o.material=this.hairMat(m.map);this.filo(o.geometry);this.hair=o}
       else o.material=this.patch(new THREE.MeshStandardMaterial({map:m.map,color:0xc9c0ba,roughness:.4,envMapIntensity:.6}));
@@ -135,7 +143,7 @@ vFilo=normalMatrix*filo;
   faceMat(map){
     this.pores||=skinGrain();const b=this.pores;b.repeat.set(52,52);
     return this.patch(new THREE.MeshStandardMaterial({map,bumpMap:b,bumpScale:.09,roughness:.54,metalness:0,envMapIntensity:.85}),{vert:UNDER_DRESS,ao:true,
-      frag:`diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));{float g=dot(diffuseColor.rgb,vec3(.3,.55,.15));diffuseColor.rgb=mix(vec3(g),diffuseColor.rgb,.80)*vec3(1.,.985,.95);}`,
+      frag:`diffuseColor.rgb*=mix(vec3(.80,.66,.58),vec3(1.),smoothstep(.12,.02,diffuseColor.r));{float g=dot(diffuseColor.rgb,vec3(.3,.55,.15));diffuseColor.rgb=mix(vec3(g),diffuseColor.rgb,.80)*vec3(.96,1.,.97);}`,
       rough:`{float t=smoothstep(.075,.02,abs(vRest.x))*smoothstep(1.55,1.58,vRest.y)*step(.06,vRest.z);roughnessFactor-=.10*t;roughnessFactor-=.10*smoothstep(.10,.22,diffuseColor.r-diffuseColor.g*1.5);}`,
       light:SKIN_LIGHT});
   }
@@ -149,6 +157,11 @@ vFilo=normalMatrix*filo;
   }
   hairMat(map){
     return this.patch(new THREE.MeshStandardMaterial({map,roughness:.9,metalness:0,envMapIntensity:.35,side:2,alphaTest:.3,alphaToCoverage:true}),{ao:true,light:HAIR_LIGHT});
+  }
+  // Occhi: l'iride sta dietro la cornea (parallasse), si accende dal lato opposto alla luce, la palpebra fa ombra e il velo umido riflette
+  eyeMat(map,iris){
+    return this.patch(new THREE.MeshStandardMaterial({map,alphaTest:.5,color:0xe2dbd6,roughness:.2,metalness:0,emissiveMap:iris,emissive:0xffffff,envMapIntensity:.03}),{
+      frag:EYE_DEPTH,emis:'totalEmissiveRadiance*=uGlow*(.05+.35*uLevel);',light:EYE_WET});
   }
   // direzione dei fili, dalla radice alla punta, per i riflessi
   filo(g){

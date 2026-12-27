@@ -59,8 +59,8 @@ for j, n in enumerate(W):
     for i, w in W[n]:
         if i < NB: WT[i, j] += w
 bi = {n: j for j, n in enumerate(BN)}
-top = (B[:, 1] > 1.44) & (np.abs(B[:, 0]) < .1)       # attorno al collo bastano testa, collo e petto: lì si unisce al volto
-for n in ('LeftShoulder', 'RightShoulder'): WT[top, bi['Spine2']] += WT[top, bi[n]]; WT[top, bi[n]] = 0
+top = ss(1.40, 1.46, B[:, 1])*ss(.145, .087, np.abs(B[:, 0]))       # attorno al collo bastano testa, collo e petto: lì si unisce al volto
+for n in ('LeftShoulder', 'RightShoulder', 'LeftArm', 'RightArm'): WT[:, bi['Spine2']] += WT[:, bi[n]]*top; WT[:, bi[n]] *= 1-top
 WT /= np.maximum(WT.sum(1, keepdims=True), 1e-9)
 def normals(p, tri):
     n = np.zeros_like(p); a = np.cross(p[tri[:, 1]]-p[tri[:, 0]], p[tri[:, 2]]-p[tri[:, 0]])
@@ -91,10 +91,10 @@ def clip(P_, X_, tri, f):
 def dress_field(p):
     """>0 dove c'è l'abito: scollo a cuore, spalline larghe, giromanica"""
     ax, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
-    neck = 1.283+.050*np.clip(ax/.105, 0, 1)**.75-.012*np.exp(-(ax/.012)**2); strap = .108-.030*ss(1.33, 1.45, y)   # bordo interno della spallina
+    neck = 1.359+.040*np.clip(ax/.105, 0, 1)**1.05-.008*np.exp(-(ax/.012)**2); strap = .110-.012*ss(1.38, 1.46, y)   # bordo interno della spallina
     f_front = np.maximum(neck-y, (ax-strap)*.9); f_back = np.maximum(1.375+.02*(ax/.1)**2-y, (ax-strap)*.9)
     mz = JO['Spine2'][2]; b = ss(-.01, .03, z-(-.02)); f_neck = f_front*b+f_back*(1-b)
-    xa = .172-.030*np.exp(-((y-1.335)/.055)**2)+.10*ss(1.265, 1.20, y)                                               # giromanica
+    xa = .174-.030*np.exp(-((y-1.335)/.055)**2)+.10*ss(1.265, 1.20, y)                                               # giromanica
     return np.minimum(f_neck, xa-ax)
 
 # ---- corpino: la pelle del busto lisciata, staccata di qualche millimetro e suddivisa in Blender ----
@@ -216,7 +216,7 @@ m = flatB*[1, 1, 1]; m[:, 0] = np.abs(m[:, 0]); cov = (dress_field(B) > .014) & 
 cov |= (np.abs(B[:, 0]) < .3) & (arm_w < .3) & (B[:, 1] > .825) & (B[:, 1] < 1.13) | (foot & (shoe_field(m) > .003) & (m[:, 1] < .08))
 keep = ~cov[tri0].all(1); face = (B[tri0][:, :, 1] > 1.462).all(1) & ((B[tri0][:, :, 1] > 1.54) | (np.abs(B[tri0][:, :, 0]) < .085)).all(1)
 half = len(quads); mp = np.array([list(q.vertices) for q in hu.data.polygons if len(q.vertices) == 3]); have = set(map(tuple, np.sort(ids[mp], 1))); isin = np.array([tuple(sorted(t)) in have for t in tri0]); alt = np.array([tuple(sorted((q[0], q[1], q[3]))) in have and tuple(sorted((q[1], q[2], q[3]))) in have for q in quads])
-fq = face[:half] & face[half:] & (isin[:half] & isin[half:] | alt); print('quadrati del volto', fq.sum()); keep &= ~np.concatenate([fq, fq])           # la testa sta in head.glb
+fq = face[:half] & face[half:] & (isin[:half] & isin[half:] | alt); print('quadrati del volto', fq.sum()); volto = np.zeros(NB, 'f4'); volto[quads[fq].ravel()] = 1; keep &= ~np.concatenate([fq, fq])           # la testa sta in head.glb
 def pieghe(p):                                          # stoffa tesa: piegoline che partono da vita e fianchi, più fitte ai lati
     x, y, z = p.T; a = np.arctan2(x, z-.012); s = np.abs(np.sin(a)); u = y+.045*np.cos(a*2+.6)+.02*np.sin(3*a+1)
     vita = np.exp(-((y-1.085)/.055)**2)*(.35+.65*s); anca = np.exp(-((y-.93)/.05)**2)*s**2*.7; seno = np.exp(-((y-1.235)/.03)**2)*np.clip(s-.35, 0, 1)*.8
@@ -238,7 +238,7 @@ out['dress_e'] = orlo.astype('f4'); part('skin', sk['p'], sk['t'], sk['w'], sk['
 # corpo intero, per collo del volto, texture e appoggio dei capelli
 np.savez_compressed(OUT, bones=np.array(BN), joints=json.dumps(JO), ground=GY, base_p=B.astype('f4'), base_n=N.astype('f4'), base_w=WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'), full_t=tri0.astype('u4'), full_uv=T[triT].astype('f4'), **out)
 # stessi dati in un file semplice da leggere con Node
-arr = {k: v for k, v in out.items()}; arr['base_p'] = B.astype('f4'); arr['base_w'] = WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'); head, blob = {}, b''
+arr = {k: v for k, v in out.items()}; arr['base_p'] = B.astype('f4'); arr['base_volto'] = volto; arr['base_w'] = WT[:, [bi['Head'], bi['Neck'], bi['Spine2']]].astype('f4'); head, blob = {}, b''
 for k, v in arr.items(): v = np.ascontiguousarray(v); blob += b'\0'*(-len(blob) % 4); head[k] = [v.dtype.str[1:], list(v.shape), len(blob)]; blob += v.tobytes()
 j = json.dumps(dict(arrays=head, bones=BN, joints=JO, ground=float(GY))).encode(); open(OUT.replace('.npz', '.bin'), 'wb').write(len(j).to_bytes(4, 'little')+j+blob)
 for nme, p in (('petto', (0, 1.38)), ('pancia', (0, 1.13)), ('fianco x', None)):

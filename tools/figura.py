@@ -4,7 +4,8 @@ import numpy as np
 ss = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((np.asarray(x, float)-a)/(b-a), 0, 1))
 LEG = 1.075                                             # allungamento delle gambe, verso il basso
 LX = .015                                               # le gambe si avvicinano
-SPAL = .029, .014                                       # le spalle rientrano e scendono
+SPAL = .029, -.006                                      # le spalle rientrano e restano alte, quasi orizzontali come una clavicola
+TRAP = [.05, .07, .09, .11, .13, .155], [0, .011, .021, .018, .008, 0]     # trapezio più basso fra collo e spalla: niente linea a tetto
 RAD = dict(Arm=.80, ForeArm=.85, UpLeg=.85, Leg=.87)    # spessore degli arti
 MANO = .93
 ylow = lambda y: np.where(y > .95, y, np.where(y < .10, y-(.95-.10)*(LEG-1), .95-(.95-y)*LEG))
@@ -15,7 +16,7 @@ def busto(p):
     s = np.interp(y, [.70, .95, 1.075, 1.20, 1.30, 1.40, 1.46, 1.50, 1.535], [.87, .87, .85, .86, .86, .84, .88, .90, 1])
     d = np.interp(y, [.70, .95, 1.075, 1.20, 1.28, 1.44, 1.50, 1.535], [.90, .90, .89, .95, 1, 1, .93, 1])
     d = np.where(z < 0, d*(1-.13*ss(1.09, 1.0, y)*ss(.72, .86, y)), d)          # profilo dietro più morbido
-    q[:, 0] = x*s; q[:, 2] = .01+(z-.01)*d; q[:, 1] = ylow(y)-SPAL[1]*ss(.05, .17, np.abs(x))*ss(1.25, 1.38, y)
+    q[:, 0] = x*s; q[:, 2] = .01+(z-.01)*d; q[:, 1] = ylow(y)-SPAL[1]*ss(.09, .17, np.abs(x))*ss(1.25, 1.38, y)-np.interp(np.abs(x), *TRAP)*ss(1.36, 1.44, y)
     return q
 
 def slancia(p, w, bones, J):
