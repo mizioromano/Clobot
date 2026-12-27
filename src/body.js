@@ -83,7 +83,7 @@ const basis=(d,b,out=Q())=>{const e1=d.clone().normalize(),e2=b.clone().addScale
 const FINGERS=['Thumb','Index','Middle','Ring','Pinky'];
 export class Body{
   constructor(root,bones,lift=0){
-    this.root=root;this.lift=lift;this.B=bones;this.bind={};this.canStep=()=>true;this.yaw=0;this.queue=[];
+    this.root=root;this.lift=lift;this.B=bones;this.bind={};this.canStep=()=>true;this.yaw=0;this.queue=[];this.feet=null;
     // posa di costruzione (braccia aperte), da cui si ricavano assi e misure
     root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert();
     for(const n in bones){const M=inv.clone().multiply(bones[n].matrixWorld),p=V(),q=Q();M.decompose(p,q,V());this.bind[n]={p,q,M:new THREE.Matrix4().compose(p,q,V(1,1,1)).invert()}}
@@ -120,14 +120,15 @@ export class Body{
     this.goal={gira:ph.step.gira||0,avanti:ph.step.avanti||0,lato:ph.step.lato||0};
     if(ph.end){this.yaw-=2*Math.PI*Math.round(this.yaw/(2*Math.PI));this.goal.gira=THREE.MathUtils.radToDeg(this.yaw)}
     this.salto=(ph.step.salto||0)/100;const move=Math.max(Math.abs(this.goal.avanti),Math.abs(this.goal.lato))/35,turn=Math.abs(this.goal.gira)/75;
-    this.steps=this.salto?0:Math.ceil(Math.max(move,turn)-.15);this.dur=Math.max(ph.t,this.salto?2*Math.sqrt(2*this.salto/9.81)*1.05:0,this.steps*.16);
+    // spostamenti e giri calmi: i passi li fa stand(); una piroetta ruota sulle punte
+    const fast=!ph.end&&turn*75/ph.t>200;this.spin=fast;this.dur=Math.max(ph.t,this.salto?2*Math.sqrt(2*this.salto/9.81)*1.05:0,Math.max(move*.4,turn*(fast?.16:.62)));
   }
   advance(dt){
     if(!this.seq)return 1;this.time+=dt;const ph=this.seq[this.i];
     if(this.time>=this.dur+ph.wait){
       this.travel(1);const over=this.time-this.dur-ph.wait;
       if(this.i+1<this.seq.length){this.from=this.to;this.i++;this.time=Math.min(over,.05);this.enter()}
-      else{this.seq=null;this.held=!ph.end;this.from=this.to;this.salto=0;this.steps=0;if(ph.end){this.yaw=0;this.held=false}if(this.queue.length)this.start(this.queue.shift())}
+      else{this.seq=null;this.held=!ph.end;this.from=this.to;this.salto=0;if(ph.end){this.yaw=0;this.held=false}if(this.queue.length)this.start(this.queue.shift())}
     }
     if(!this.seq)return 1;const k=clamp(this.time/this.dur,0,1);this.travel(this.salto?k:smooth(k));return k;
   }
@@ -231,11 +232,10 @@ export class Body{
       if(n.length)this.write2(n,this.mix(auto(A),auto(B),k))}
     // gambe: libere (direzioni) o con il piede a terra
     const free=p=>p.ground??(p.leg.dx?.th&&p.leg.sx?.th?1:0),g=Math.max(tip,lerp(free(A),free(B),k)*W);this.ground=lerp(free(A),free(B),k);
-    const used=clamp((Math.abs(c.bacinogiu)+Math.abs(c.bacinolato)+Math.abs(c.bacinoavanti)+Math.abs(c.bacinogira)+Math.abs(c.bacinopiega)+c.piedilarghi+lean+Math.abs(bal)*100+hop*100+(this.steps?4:0))/4,0,1);
-    const legs=()=>{for(const [j,s] of ['dx','sx'].entries()){
+    const used=clamp((Math.abs(c.bacinogiu)+Math.abs(c.bacinolato)+Math.abs(c.bacinoavanti)+Math.abs(c.bacinogira)+Math.abs(c.bacinopiega)+c.piedilarghi+lean+Math.abs(bal)*100+hop*100)/4,0,1);
+    const legs=()=>{for(const s of ['dx','sx']){
       const n=this.legNames(s),sg=SIDES[s][1],toe=Math.max(0,-c.bacinogiu)/100;
-      const plant=(off,flat)=>{let up=0;if(this.steps&&this.seq){const f=lin*this.steps;if(Math.floor(f)%2===j&&lin<1)up=.055*Math.sin(Math.PI*(f%1))}
-        const p=base[s].foot.clone().add(V(sg*c.piedilarghi/200,hop+up+toe,0)),q=base[s].fq.clone();if(off)p.add(off);if(toe&&!off)q.premultiply(Q().setFromAxisAngle(X,Math.asin(Math.min(.9,toe/.13))));
+      const plant=(off,flat)=>{const p=base[s].foot.clone().add(V(sg*c.piedilarghi/200,hop+toe,0)),q=base[s].fq.clone();if(off)p.add(off);if(toe&&!off)q.premultiply(Q().setFromAxisAngle(X,Math.asin(Math.min(.9,toe/.13))));
         return {p,q,wide:c.piedilarghi/200}};
       const get=p=>{const l=p.leg[s];if(l?.raw)return l.raw;if(l?.th)return this.solveLeg(s,l);if(l?.foot)return this.solveLeg(s,{},plant(l.foot));
         this.write(n,base[s].leg);let q=base[s].leg;if(used)q=this.mix(q,this.solveLeg(s,{},plant()),used);if(tip)q=this.mix(q,this.solveLeg(s,{th:V(sg*.05,-1,0).normalize()}),tip);return q};
@@ -246,6 +246,38 @@ export class Body{
     if(g>0||hop)legs();arms();
     this.last={arm:{},fingers:{},leg:{}};for(const s of ['dx','sx']){this.last.arm[s]=this.read(this.armNames(s));this.last.fingers[s]=this.read(this.fingerNames(s));this.last.leg[s]=this.read(this.legNames(s))}
     if(!this.active)this.last=null;
+  }
+  // Piedi piantati: ognuno resta dov'è nella stanza finché non fa un passo, anche se il corpo gira o si sposta.
+  // feet[lato] è la posizione del corpo {x,z,a} quando quel piede si è appoggiato.
+  stand(dt,walk){
+    const p=this.root.position,now={x:p.x,z:p.z,a:this.root.rotation.y},ang=a=>Math.atan2(Math.sin(a),Math.cos(a));
+    const F=this.feet||={dx:{...now},sx:{...now},was:{...now},v:{x:0,z:0,a:0},step:null,last:'sx'},s=this.root.scale.x;
+    if(dt>0){const k=1-Math.exp(-dt*14);F.v.x+=((now.x-F.was.x)/dt-F.v.x)*k;F.v.z+=((now.z-F.was.z)/dt-F.v.z)*k;F.v.a+=(ang(now.a-F.was.a)/dt-F.v.a)*k}
+    const go={x:now.x-F.was.x,z:now.z-F.was.z,a:ang(now.a-F.was.a)};F.was=now;const lag=f=>Math.hypot(now.x-f.x,now.z-f.z)/.28+Math.abs(ang(now.a-f.a))/.6;
+    // camminata, salti, pose a terra e piroette muovono i piedi per conto loro
+    if(walk>.04||this.ground>.02||(this.seq&&(this.salto||this.spin))||Math.max(lag(F.dx),lag(F.sx))>4){
+      const k=1-Math.exp(-dt*12);F.step=null;for(const q of ['dx','sx']){const f=F[q];f.x+=go.x;f.z+=go.z;f.a+=go.a;f.x+=(now.x-f.x)*k;f.z+=(now.z-f.z)*k;f.a+=ang(now.a-f.a)*k}
+      if(Math.max(lag(F.dx),lag(F.sx))<.02)return;
+    }else{
+      const fast=Math.hypot(F.v.x,F.v.z)/.28+Math.abs(F.v.a)/.6;
+      if(!F.step){const a=lag(F.dx),b=lag(F.sx),lim=fast>.25?.42:.05;
+        if(Math.max(a,b)>lim){ // parte il piede più indietro; a pari merito quello dal lato del giro
+          const q=Math.abs(a-b)<.05?(F.rest&&Math.abs(F.v.a)>.1?(F.v.a>0?'sx':'dx'):F.last==='dx'?'sx':'dx'):a>b?'dx':'sx';F.rest=false;
+          F.step={q,t:0,T:clamp(.42-.05*fast,.2,.4),from:{...F[q]},h:clamp(.02+.04*Math.max(a,b),.025,.06)};F.last=q}
+        else if(fast<.05&&Math.max(a,b)<.05){F.rest=true;if(Math.max(a,b)<.004)return}
+      }
+      if(F.step){const S=F.step,f=F[S.q];S.t+=dt;const k=smooth(clamp(S.t/S.T,0,1)),left=Math.max(0,S.T-S.t)+S.T*.5;
+        f.x=lerp(S.from.x,now.x+F.v.x*left,k);f.z=lerp(S.from.z,now.z+F.v.z*left,k);f.a=S.from.a+ang(now.a+F.v.a*left-S.from.a)*k;
+        S.up=S.h*Math.sin(Math.PI*clamp(S.t/S.T,0,1));if(S.t>=S.T)F.step=null}
+    }
+    this.frame();const c=Math.cos(now.a),n=Math.sin(now.a),goal={};
+    for(const q of ['dx','sx']){const f=F[q],nm=this.legNames(q)[2],r=Q().setFromAxisAngle(Y,ang(f.a-now.a)),dx=f.x-now.x,dz=f.z-now.z;
+      goal[q]={p:this.pos(nm).applyQuaternion(r).add(V((dx*c-dz*n)/s,F.step?.q===q?F.step.up:0,(dx*n+dz*c)/s)),q:this.quat(nm).premultiply(r),wide:0}}
+    // il peso passa sul piede d'appoggio e il bacino scende quanto basta alle gambe
+    F.sway=lerp(F.sway||0,F.step?SIDES[F.step.q][1]*-.02:0,1-Math.exp(-dt*9));
+    let low=0;for(const q of ['dx','sx']){const nm=this.legNames(q),h=this.pos(nm[0]),g=goal[q].p,L=(this.len(nm[0],nm[1])+this.len(nm[1],nm[2]))*.995,r=Math.hypot(h.x-g.x,h.z-g.z);low=Math.max(low,h.y-g.y-Math.sqrt(Math.max(.01,L*L-r*r)))}
+    F.low=lerp(F.low||0,Math.min(low,.12),1-Math.exp(-dt*16));this.shift(V(F.sway,-F.low,0));
+    for(const q of ['dx','sx'])this.solveLeg(q,{},goal[q]);
   }
   write2(names,qs){names.forEach((n,i)=>this.B[n].quaternion.copy(qs[i]))}
 }

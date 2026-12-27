@@ -50,7 +50,7 @@ function note(t){$('note').textContent=t;$('note').hidden=!t;if(t&&renderer.xr.i
 const afterTurn=()=>{if(talkOn&&ears.on){ears.resume();setState('listening')}else setState('idle')};
 let turn=0;
 async function hear(text){
-  if(!ready)return;const my=++turn;interrupt(false);voice.unlock();note('');ears.pause();caption(text,'tu');setState('thinking');
+  if(!ready)return;const my=++turn;interrupt(false);voice.unlock();note('');ears.pause();caption(text,'tu');setState('thinking');avatar.heed();
   if(!cfg.claudeKey){for(const s of ['[sorride] Ti ho sentito.','Per risponderti davvero ho bisogno del mio cervello: apri le impostazioni e inserisci la chiave di Claude.'])voice.say(s);voice.finish();return}
   const sp=new Splitter(s=>my===turn&&voice.say(s));
   try{const r=await brain.ask(text,d=>my===turn&&sp.push(d),placeText());if(my!==turn||r===null)return;sp.end();voice.finish();}
@@ -63,7 +63,7 @@ voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn
 voice.onError=note;
 // i [corpo] della stessa risposta si accodano, quello di una risposta nuova sostituisce
 let bodyTurn=-1;
-voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
 ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
 async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
 function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
@@ -86,7 +86,7 @@ async function enterAR(){
   try{
     voice.unlock();
     session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking','dom-overlay',...(cfg.room?['plane-detection','mesh-detection']:[])],domOverlay:{root:$('hud')}});
-    placed=false;arAt=0;asked=false;room.clear();room.lines.visible=cfg.outline;scene.background=null;avatar.root.visible=false;document.body.classList.add('ar');
+    placed=false;arAt=0;floor.constant=0;asked=false;room.clear();room.lines.visible=cfg.outline;scene.background=null;avatar.root.visible=false;document.body.classList.add('ar');
     session.addEventListener('end',()=>{session=null;room.clear();document.body.classList.remove('ar');avatar.root.visible=true;avatar.u.uReveal.value=99;avatar.revealing=false;avatar.place(new THREE.Vector3(),0);sub.visible=false;reticle.visible=false;interrupt(false);turn++;toggleMic(false);setState('idle');frame()});
     renderer.xr.setFoveation(.4);await renderer.xr.setSession(session);document.body.classList.toggle('overlay',!!session.domOverlayState);
     if(!talkOn){talkOn=await ears.start();ears.pause();syncMic()}
@@ -104,27 +104,32 @@ const hands=[0,1].map(i=>{const c=renderer.xr.getController(i);scene.add(c);
   c.addEventListener('connected',e=>c.userData.src=e.data);c.addEventListener('disconnected',()=>c.userData.src=null);
   c.addEventListener('select',()=>{const h=aim(c);if(h==='lei'){if(state==='speaking'||state==='thinking')interrupt();else toggleMic()}else if(h==='pavimento')walk([pt.x,pt.z])});return c});
 
-const clock=new THREE.Clock();let slow=0;
+const clock=new THREE.Clock();let slow=0,moved='';
+// Pavimento vero, letto dalla scansione
+function floorAt(y){floor.constant=-y;avatar.root.position.y=y;for(const q of [avatar.target,...(avatar.path||[])])if(q)q.y=y}
 renderer.setAnimationLoop((time,xrFrame)=>{
   const dt=clock.getDelta(),cam=viewer(),xr=renderer.xr.isPresenting;
   if(!ready){renderer.render(scene,camera);return}
   if(xr&&cfg.room){
     arAt||=time;
-    if(room.update(xrFrame,renderer.xr.getReferenceSpace(),time)&&placed&&room.grid?.blocked(...here())&&!avatar.target)walk(here());
+    if(room.update(xrFrame,renderer.xr.getReferenceSpace(),time))floorAt(room.floor);
+    // si sposta solo se un mobile le sta davvero addosso, non per i piccoli aggiustamenti della scansione
+    if(placed&&room.grid&&!avatar.target&&!avatar.body.active&&moved!==room.sig){moved=room.sig;if(room.grid.blocked(...here())){const e=room.path(here(),here(),me())?.at(-1);if(e&&Math.hypot(e[0]-here()[0],e[1]-here()[1])>.2)walk(here())}}
+    room.feet.value.copy(avatar.root.position);
     if(!room.known&&!asked&&time-arAt>9000&&state!=='speaking'){asked=true;note('Non ricevo la scansione della stanza. Controlla che il sito abbia il permesso per i dati spaziali.')}
   }
   // aspetta un attimo la scansione, così non compare dentro un mobile
   if(xr&&!placed&&(!cfg.room||room.known||time-arAt>1800)){cam.getWorldPosition(vp);if(vp.y>.3||++slow>60){
       cam.getWorldDirection(vd).setY(0);if(vd.lengthSq()<.01)vd.set(0,0,-1);vd.normalize();
       let sp=[vp.x+vd.x*1.7,vp.z+vd.z*1.7];if(room.grid)sp=room.path([vp.x,vp.z],sp)?.at(-1)||sp;
-      avatar.place(new THREE.Vector3(sp[0],0,sp[1]),Math.atan2(vp.x-sp[0],vp.z-sp[1]));avatar.root.visible=true;avatar.reveal();placed=true;slow=0;setTimeout(greet,1900);}}
+      avatar.place(new THREE.Vector3(sp[0],-floor.constant,sp[1]),Math.atan2(vp.x-sp[0],vp.z-sp[1]));avatar.root.visible=true;avatar.reveal();placed=true;slow=0;setTimeout(greet,1900);}}
   if(!xr)orbit.update();
   avatar.update(dt,cam);light.follow(avatar.root,dt);avatar.headWorld(vh);vh.y+=.05;voice.spatial(vh,cam);
   if(xr&&placed){
     cam.getWorldPosition(vp);sub.visible=cfg.subs&&(line||state!=='speaking')&&!document.body.classList.contains('overlay');
     vd.copy(vp).sub(avatar.root.position).setY(0).normalize();
     sub.position.lerp(pt.copy(avatar.root.position).add(vh.set(vd.x*.32,.92,vd.z*.32)),1-Math.exp(-dt*6));sub.lookAt(vp);
-    reticle.visible=false;for(const c of hands)if(c.userData.src?.targetRayMode==='tracked-pointer'&&aim(c)==='pavimento'){reticle.position.copy(pt).setY(.006);reticle.visible=true}
+    reticle.visible=false;for(const c of hands)if(c.userData.src?.targetRayMode==='tracked-pointer'&&aim(c)==='pavimento'){reticle.position.copy(pt).setY(.006-floor.constant);reticle.visible=true}
   }
   renderer.render(scene,camera);
 });

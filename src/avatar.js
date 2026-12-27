@@ -53,7 +53,7 @@ export class Avatar{
     this.glowTarget=new THREE.Color(STATE_COLORS.idle);
     this.state='idle';this.expr='neutro';this.exprUntil=0;this.morphs={};this.t=0;
     this.blinkAt=2;this.blink=0;this.wink=0;this.sacc=new THREE.Vector2();this.saccAt=0;
-    this.yaw=0;this.lookYaw=0;this.lookPitch=0;this.target=null;this.walkW=0;this.waveT=-1;this.talk=0;
+    this.yaw=0;this.lookYaw=0;this.lookPitch=0;this.target=null;this.facing=false;this.spin=0;this.walkW=0;this.waveT=-1;this.talk=0;
     this.visemes=[];this.audioLevel=()=>0;this.audioTime=()=>0;this.onArrive=null;
   }
   async load(base='assets/',onProgress){
@@ -189,8 +189,12 @@ vFilo=normalMatrix*filo;
   // Percorre una serie di punti [x,z]
   walkPath(pts){
     const b=this.body;if(b?.active){this.yaw+=b.yaw;b.yaw=0;if(b.moving||b.grounded)b.stop()}   // prima si rialza
-    this.path=pts.map(q=>new THREE.Vector3(q[0],this.root.position.y,q[1]));this.target=this.path.shift()||null;}
-  place(p,yaw){this.root.position.copy(p);this.yaw=yaw;this.root.rotation.y=yaw;this.target=null;this.path=null;}
+    this.facing=false;this.path=pts.map(q=>new THREE.Vector3(q[0],this.root.position.y,q[1]));this.target=this.path.shift()||null;}
+  place(p,yaw){this.root.position.copy(p);this.yaw=yaw;this.root.rotation.y=yaw;this.target=null;this.path=null;this.facing=false;this.spin=0;if(this.body)this.body.feet=null;}
+  // Si gira verso la persona, a piccoli passi. Da sola non lo fa mai: la segue con occhi e testa
+  faceUser(){this.facing=true}
+  // Se la persona le parla di lato o da dietro
+  heed(){if(!this.target&&!this.body?.still&&Math.abs(this.side||0)>1)this.facing=true}
   reveal(){this.u.uReveal.value=this.root.position.y-.05;this.revealing=true;}
   headWorld(v){return this.bones.Head.getWorldPosition(v)}
   // Ruota un osso di q espresso nello spazio del personaggio
@@ -202,19 +206,27 @@ vFilo=normalMatrix*filo;
     if(this.revealing){u.uReveal.value+=dt*.95;if(u.uReveal.value>this.root.position.y+2.1){u.uReveal.value=99;this.revealing=false}}
     this.shadow.material.opacity=this.revealing?clamp((u.uReveal.value-this.root.position.y)*2,0,1):1;
     // spostamento
-    cam.getWorldPosition(v1);const p=this.root.position;let want=Math.atan2(v1.x-p.x,v1.z-p.z),ww=0,rate=2.2;
+    cam.getWorldPosition(v1);const p=this.root.position;let want=Math.atan2(v1.x-p.x,v1.z-p.z),ww=0;const toUser=want;
     if(this.target){v2.subVectors(this.target,p).setY(0);const d=v2.length();
       const more=this.path?.length>0;
-      if(d<(more?.15:.06)){this.target=more?this.path.shift():null;if(!this.target)this.onArrive?.()}
-      else{want=Math.atan2(v2.x,v2.z);rate=6;const facing=Math.cos(angDiff(want,this.yaw));ww=more?1:clamp(d*2.5,.35,1);if(facing<.6)ww*=.35;
-        const sp=1.35*this.walkW*Math.max(0,facing);v2.set(Math.sin(this.yaw),0,Math.cos(this.yaw));p.addScaledVector(v2,Math.min(d,sp*dt));}}
+      if(d<(more?.15:.06)){this.target=more?this.path.shift():null;if(!this.target){this.facing=true;this.onArrive?.()}}
+      else{want=Math.atan2(v2.x,v2.z);const facing=Math.cos(angDiff(want,this.yaw));ww=more?1:clamp(d*2.5,.35,1);if(facing<.5)ww=0;else if(facing<.8)ww*=.5;
+        const sp=(this.stride||0)*Math.max(0,facing);v2.set(Math.sin(this.yaw),0,Math.cos(this.yaw));p.addScaledVector(v2,Math.min(d,sp*dt));}}
     const off=angDiff(want,this.yaw);
-    if(this.body.still&&!this.target)this.turning=false;
-    else if(this.target||Math.abs(off)>.6)this.turning=true;if(Math.abs(off)<.05)this.turning=false;
-    if(this.turning)this.yaw+=clamp(off,-1,1)*(1-Math.exp(-dt*rate));
+    this.side=angDiff(toUser,this.yaw+this.body.yaw);
+    if(Math.abs(this.body.yaw)>.3)this.wasTurned=true;else if(this.wasTurned&&!this.body.active){this.wasTurned=false;if(Math.abs(off)>.3)this.facing=true}
+    if(this.body.still&&!this.target)this.facing=false;
+    const turn=this.target||(this.facing&&this.walkW<.05);if(this.facing&&!this.target&&Math.abs(off)<.03&&Math.abs(this.spin)<.15)this.facing=false;
+    // parte e si ferma con dolcezza; da ferma gira di circa 100 gradi al secondo
+    const top=this.walkW>.3?3.4:1.8;this.spin=damp(this.spin,turn?clamp(off*(this.walkW>.3?6:3.2),-top,top):0,turn?9:14,dt);if(!turn&&Math.abs(this.spin)<.01)this.spin=0;
+    this.yaw+=this.spin*dt;
     this.root.rotation.y=this.yaw+this.body.yaw;
     this.walkW=damp(this.walkW,ww,6,dt);this.walk.setEffectiveWeight(this.walkW);this.idle.setEffectiveWeight(1-this.walkW);
     this.mixer.update(dt);this.root.updateMatrixWorld(true);
+    // avanza quanto il piede appoggiato va all'indietro, così la camminata non scivola
+    {const q=this.toes||={L:new THREE.Vector3(),R:new THREE.Vector3()},V={},dir=v2.set(Math.sin(this.root.rotation.y),0,Math.cos(this.root.rotation.y));let lo=null;
+      for(const [k,n] of [['L','LeftToeBase'],['R','RightToeBase']]){const w=V[k]=B[n].getWorldPosition(new THREE.Vector3()).sub(p);w.z=w.dot(new THREE.Vector3(dir.x,0,dir.z));if(!lo||w.y<V[lo].y)lo=k}
+      const v=dt>0?clamp((q[lo].z-V[lo].z)/dt,0,1.8):0;this.stride=this.walkW<.03?0:damp(this.stride||0,v,30,dt);q.L.copy(V.L);q.R.copy(V.R);}
     // da ferma tiene le gambe più vicine
     {const k=.12*(1-this.walkW);for(const [n,s] of [['Left',-1],['Right',1]]){this.rotChar(B[n+'UpLeg'],new THREE.Quaternion().setFromAxisAngle(Z,s*k));this.rotChar(B[n+'Foot'],new THREE.Quaternion().setFromAxisAngle(Z,-s*k));}}
     // gesti delle braccia
@@ -229,10 +241,10 @@ vFilo=normalMatrix*filo;
       if(this.waveT>=D)this.waveT=-1;else{const s=k*k*(3-2*k);
         this.rotChar(B.RightArm,new THREE.Quaternion().setFromEuler(new THREE.Euler(-.35*s,0,-.75*s)));
         this.rotChar(B.RightForeArm,new THREE.Quaternion().setFromEuler(new THREE.Euler(-.25*s,0,(-1.75+.28*Math.sin(this.waveT*9))*s)));}}
-    const body=this.body;body.apply(dt,this.walkW,v1);this.root.rotation.y=this.yaw+body.yaw;this.root.updateMatrixWorld(true);
+    const body=this.body;body.apply(dt,this.walkW,v1);this.root.rotation.y=this.yaw+body.yaw;this.root.updateMatrixWorld(true);body.stand(dt,this.walkW);
     // sguardo, rispetto a dove è rivolto il busto
     this.headWorld(v2);v1.sub(v2).applyAxisAngle(Y,-this.root.rotation.y);v1.y-=.07;const D=body.D,Di=D.clone().invert();v1.applyQuaternion(Di);const dist=Math.hypot(v1.x,v1.z);
-    let gy=Math.atan2(v1.x,v1.z),gp=Math.atan2(v1.y,Math.max(dist,.3));if(Math.abs(gy)>2){gy=0;gp=0}
+    let gy=Math.atan2(v1.x,v1.z),gp=Math.atan2(v1.y,Math.max(dist,.3));this.lost=Math.abs(gy)>(this.lost?1.75:2);if(this.lost){gy=0;gp=0}
     if(this.state==='thinking'){gy+=.28;gp+=.2}
     const hw=body.head,rd=Math.PI/180,hy=lerp(clamp(gy,-.95,.95)*(this.target?.5:1),-body.cur.testagira*rd,hw),hp=lerp(clamp(gp,-.45,.45),-body.cur.testachina*rd,hw),hs=lerp(4.5,22,hw);
     this.lookYaw=damp(this.lookYaw,hy,hs,dt);this.lookPitch=damp(this.lookPitch,hp,hs,dt);

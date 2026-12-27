@@ -59,9 +59,31 @@ export class Grid{
 }
 function inDoor(x,z,d){const a=d.foot[0],b=d.foot.at(-1),dx=b[0]-a[0],dz=b[1]-a[1],L=Math.hypot(dx,dz)||1,t=((x-a[0])*dx+(z-a[1])*dz)/L,n=Math.abs((x-a[0])*dz-(z-a[1])*dx)/L;return t>.12&&t<L-.12&&n<.45}
 
+// Altezza del pavimento vero: quello riconosciuto dal visore, altrimenti la quota con più superficie orizzontale della scansione.
+// Lo zero di local-floor può sbagliare di parecchi centimetri.
+const LOW=.2;
+function floorHeight(raw){
+  const known=[];
+  for(const {o,M} of raw)if((o.semanticLabel||'').toLowerCase()==='floor'){const p=o.polygon?o.polygon.map(q=>[q.x,q.y,q.z]):Array.from({length:o.vertices.length/3},(_,i)=>o.vertices.slice(i*3,i*3+3));
+    const y=p.map(q=>q[0]*M[1]+q[1]*M[5]+q[2]*M[9]+M[13]).sort((a,b)=>a-b)[p.length>>1];if(Math.abs(y)<1)known.push(y)}
+  if(known.length)return known.sort((a,b)=>a-b)[known.length>>1];
+  const bins=new Float64Array(52),sum=new Float64Array(52),a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),mt=new THREE.Matrix4();
+  for(const {o,M} of raw){if(!o.vertices||(o.semanticLabel&&!/global/i.test(o.semanticLabel)))continue;mt.fromArray(M);const I=o.indices;
+    for(let i=0;i<I.length;i+=3){a.fromArray(o.vertices,I[i]*3).applyMatrix4(mt);b.fromArray(o.vertices,I[i+1]*3).applyMatrix4(mt);c.fromArray(o.vertices,I[i+2]*3).applyMatrix4(mt);
+      const y=(a.y+b.y+c.y)/3;if(Math.abs(y)>.5)continue;b.sub(a);c.sub(a);b.cross(c);const S=b.length()/2;if(!S||Math.abs(b.y)/S/2<.85)continue;const k=Math.round(y/.02)+26;bins[k]+=S;sum[k]+=S*y}}
+  let best=0,at=0;for(let k=1;k<51;k++){const S=bins[k-1]+bins[k]+bins[k+1];if(S>best){best=S;at=(sum[k-1]+sum[k]+sum[k+1])/S}}
+  return best>1?at:0;
+}
+
 export class Room{
-  constructor(){this.group=new THREE.Group();this.lines=new THREE.Group();this.group.add(this.lines);this.items=[];this.grid=null;this.sig='';this.next=0;this.show=false;
-    this.mat=new THREE.MeshBasicMaterial({colorWrite:false,side:THREE.DoubleSide});}
+  constructor(){this.group=new THREE.Group();this.lines=new THREE.Group();this.group.add(this.lines);this.items=[];this.grid=null;this.sig='';this.next=0;this.show=false;this.floor=0;
+    this.mat=new THREE.MeshBasicMaterial({colorWrite:false,side:THREE.DoubleSide});
+    // La scansione grezza è irregolare vicino a terra: lì non deve mai coprire le scarpe
+    this.low={value:0};this.feet={value:new THREE.Vector3()};
+    this.scan=new THREE.MeshBasicMaterial({colorWrite:false,side:THREE.DoubleSide});
+    this.scan.onBeforeCompile=s=>{s.uniforms.uLow=this.low;s.uniforms.uFeet=this.feet;
+      s.vertexShader='varying vec3 vW;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;');
+      s.fragmentShader='varying vec3 vW;uniform float uLow;uniform vec3 uFeet;\n'+s.fragmentShader.replace('#include <map_fragment>',`if(vW.y<uLow+.1||(vW.y<uLow+${LOW}&&distance(vW.xz,uFeet.xz)<.6))discard;`)};}
   get known(){return this.items.length>0}
   clear(){this.items=[];this.grid=null;this.sig='';this.next=0;for(const g of [this.group,this.lines])for(const o of [...g.children])if(o!==this.lines){g.remove(o);o.geometry.dispose()}}
   // Legge ciò che il visore conosce. Restituisce true quando la stanza è cambiata.
@@ -73,14 +95,15 @@ export class Room{
     if(!raw.length||sig===this.sig)return false;this.clear();this.sig=sig;this.next=time+2000;this.build(raw);return true;
   }
   build(raw){
-    const all=[];
+    const all=[],F=this.floor=this.low.value=floorHeight(raw);
     for(const {o,kind,M} of raw){
       const mat=new THREE.Matrix4().fromArray(M),w=[];
       if(kind==='mesh')for(let i=0;i<o.vertices.length;i+=3)w.push(new THREE.Vector3().fromArray(o.vertices,i).applyMatrix4(mat));
       else for(const p of o.polygon)w.push(new THREE.Vector3(p.x,p.y,p.z).applyMatrix4(mat));
       if(w.length<3)continue;const ys=w.map(p=>p.y),orient=o.orientation;
-      let label=(o.semanticLabel||'').toLowerCase()||(kind==='plane'?(orient?.toLowerCase()==='vertical'?'wall':Math.max(...ys)<.1?'floor':'other'):'global mesh');
+      let label=(o.semanticLabel||'').toLowerCase()||(kind==='plane'?(orient?.toLowerCase()==='vertical'?'wall':Math.max(...ys)<F+.1?'floor':'other'):'global mesh');
       let bottom=Infinity,top=-Infinity;for(const y of ys){bottom=Math.min(bottom,y);top=Math.max(top,y)}
+      bottom-=F;top-=F;   // da qui in poi le altezze sono dal pavimento
       const global=label==='global mesh';
       const it={label,kind,o,mat,bottom:kind==='plane'&&!STRUCT.has(label)&&!FLAT.has(label)?0:bottom,top,foot:global?[]:hull(w.map(p=>[p.x,p.z]))};
       if(FLAT.has(label)||label==='wall')it.foot=segment(it.foot);
@@ -95,10 +118,8 @@ export class Room{
     for(const i of this.items)this.occluder(i);
   }
   occluder(it){
-    if(it.label==='floor'||it.label==='ceiling'||FLAT.has(it.label))return;let g;
-    if(it.kind==='mesh'){g=new THREE.BufferGeometry();const pos=new Float32Array(it.o.vertices),src=it.o.indices;g.setAttribute('position',new THREE.BufferAttribute(pos,3));let idx=src;
-      // toglie il pavimento dalla scansione, che è irregolare e nasconderebbe i piedi
-      if(it.label==='global mesh'){const e=it.mat.elements,low=i=>pos[i*3]*e[1]+pos[i*3+1]*e[5]+pos[i*3+2]*e[9]+e[13]<.1;idx=[];for(let i=0;i<src.length;i+=3)if(!(low(src[i])&&low(src[i+1])&&low(src[i+2])))idx.push(src[i],src[i+1],src[i+2])}
+    if(it.label==='floor'||it.label==='ceiling'||FLAT.has(it.label)||it.top<LOW)return;let g;
+    if(it.kind==='mesh'){g=new THREE.BufferGeometry();const pos=new Float32Array(it.o.vertices),src=it.o.indices;g.setAttribute('position',new THREE.BufferAttribute(pos,3));const idx=src;
       g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx),1));
     }else{
       const s=new THREE.Shape(it.o.polygon.map(p=>new THREE.Vector2(p.x,p.z)));
@@ -108,7 +129,7 @@ export class Room{
           if(x1-x0>.3&&z1-z0>.3)s.holes.push(new THREE.Path([[x0,z0],[x1,z0],[x1,z1],[x0,z1]].map(p=>new THREE.Vector2(...p))));}}
       g=new THREE.ShapeGeometry(s);g.rotateX(Math.PI/2);
     }
-    const o=new THREE.Mesh(g,this.mat);o.matrixAutoUpdate=false;o.matrix.copy(it.mat);o.renderOrder=-10;o.frustumCulled=false;this.group.add(o);
+    const o=new THREE.Mesh(g,it.label==='global mesh'?this.scan:this.mat);o.matrixAutoUpdate=false;o.matrix.copy(it.mat);o.renderOrder=-10;o.frustumCulled=false;this.group.add(o);
     if(it.label!=='global mesh'){const l=new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color:it.label==='wall'?0x39c8ff:0xffb84d,toneMapped:false}));l.matrixAutoUpdate=false;l.matrix.copy(it.mat);this.lines.add(l)}
   }
   find(name){
