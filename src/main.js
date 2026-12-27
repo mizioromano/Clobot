@@ -3,16 +3,18 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {lights} from './look.js';
 import {Avatar,STATE_COLORS} from './avatar.js';
 import {Brain,Splitter,explain} from './brain.js';
+import {localModels,localChat} from './local.js';
 import {Room} from './room.js';
 import {Voice,Ears,listVoices,elevenSample,googleSpeech,googleUsage,GOOGLE_VOICES} from './voice.js';
 
 const $=id=>document.getElementById(id),CFG='clobot.config';
-const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',model:'claude-haiku-5-5',voiceProvider:'',googleKey:'',googleVoice:'Sulafat',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true,room:true,outline:false},JSON.parse(localStorage.getItem(CFG)||'{}'));
+const cfg=Object.assign({name:'Clo',style:'',claudeKey:'',brain:'claude',localUrl:'',localModel:'',localKey:'',model:'claude-haiku-5-5',voiceProvider:'',googleKey:'',googleVoice:'Sulafat',elevenKey:'',voiceId:'',voiceModel:'eleven_v4_turbo',lang:'it-IT',subs:true,hair:true,room:true,outline:false},JSON.parse(localStorage.getItem(CFG)||'{}'));
 // chi aveva già salvato le impostazioni con il vecchio modello di base passa a Haiku una volta sola
 if(!cfg.haikuDefault){cfg.model='claude-haiku-5-5';cfg.haikuDefault=true;if(localStorage.getItem(CFG))localStorage.setItem(CFG,JSON.stringify(cfg));}
 // Google vale solo se c'è la sua chiave: senza, si parte da ElevenLabs
 if(cfg.voiceProvider==='google'&&!cfg.googleKey)cfg.voiceProvider='';
 cfg.voiceProvider||=cfg.googleKey&&!cfg.elevenKey?'google':'eleven';
+const hasBrain=()=>cfg.brain==='local'?!!(cfg.localUrl&&cfg.localModel):!!cfg.claudeKey;
 const save=()=>localStorage.setItem(CFG,JSON.stringify(cfg));
 
 // ---------- scena ----------
@@ -51,7 +53,7 @@ const afterTurn=()=>{if(talkOn&&ears.on){ears.resume();setState('listening')}els
 let turn=0;
 async function hear(text){
   if(!ready)return;const my=++turn;interrupt(false);voice.unlock();note('');ears.pause();caption(text,'tu');setState('thinking');avatar.heed();
-  if(!cfg.claudeKey){for(const s of ['[sorride] Ti ho sentito.','Per risponderti davvero ho bisogno del mio cervello: apri le impostazioni e inserisci la chiave di Claude.'])voice.say(s);voice.finish();return}
+  if(!hasBrain()){for(const s of ['[sorride] Ti ho sentito.','Per risponderti davvero ho bisogno del mio cervello: apri le impostazioni e scegli chi mi fa pensare: Claude, con la sua chiave, oppure un modello locale.'])voice.say(s);voice.finish();return}
   const sp=new Splitter(s=>my===turn&&voice.say(s));
   try{const r=await brain.ask(text,d=>my===turn&&sp.push(d),placeText(text));if(my!==turn||r===null)return;sp.end();voice.finish();}
   catch(e){if(my!==turn)return;const m=explain(e);note(m);voice.say('[triste] '+m);voice.finish();}
@@ -63,13 +65,15 @@ voice.onEnd=()=>setTimeout(()=>{if(!voice.speaking&&state!=='thinking')afterTurn
 voice.onError=note;
 // i [corpo] della stessa risposta si accodano, quello di una risposta nuova sostituisce
 let bodyTurn=-1;
-voice.onTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(/^siediti\b/.test(t))sitOn(t.slice(8));else if(t==='alzati'){if(avatar.seated)avatar.body.rise();else avatar.body.stop()}else if(t==='mostra')showRoom();else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
+// un marcatore sbagliato si ignora, la conversazione continua
+voice.onTag=t=>{try{doTag(t)}catch(e){console.warn('marcatore ignorato',t,e)}};
+const doTag=t=>{if(/^corpo\b/.test(t)){avatar.move(t,bodyTurn===turn);bodyTurn=turn}else if(t.startsWith('vai:'))goTo(t.slice(4));else if(/^siediti\b/.test(t))sitOn(t.slice(8));else if(t==='alzati'){if(avatar.seated)avatar.body.rise();else avatar.body.stop()}else if(t==='mostra')showRoom();else if(t==='guardami')avatar.faceUser();else if(t==='vieni')approach(1.0);else if(t==='allontanati')approach(2.3);else if(t==='sussurra')avatar.setExpression('seducente',6);else avatar.gesture(t)};
 ears.onText=hear;ears.onPartial=t=>caption(t,'tu');ears.onError=m=>{note(m);if(!ears.on){talkOn=false;syncMic();if(state==='listening')setState('idle')}};
 async function toggleMic(on=!talkOn){voice.unlock();if(on){note('');talkOn=await ears.start();if(talkOn&&state==='idle')setState('listening')}else{talkOn=false;ears.stop();if(state==='listening')setState('idle')}syncMic();}
 function syncMic(){$('mic').setAttribute('aria-pressed',talkOn);$('mic').querySelector('span').textContent=talkOn?'Smetti di ascoltare':'Parla con lei'}
 function greet(){
   voice.unlock();setTimeout(()=>avatar.gesture('saluta'),900);
-  for(const s of [`[sorride] Ciao, sono ${cfg.name}.`,cfg.claudeKey?'[seducente] Ti stavo aspettando. Di cosa parliamo?':'Il corpo è pronto. Per farmi pensare e parlare davvero, inserisci le chiavi nelle impostazioni.'])voice.say(s);voice.finish();
+  for(const s of [`[sorride] Ciao, sono ${cfg.name}.`,hasBrain()?'[seducente] Finalmente. Cominciavo a pensare che volessi farmi aspettare.':'Il corpo è pronto. Per farmi pensare e parlare davvero, inserisci le chiavi nelle impostazioni.'])voice.say(s);voice.finish();
 }
 
 // ---------- realtà aumentata ----------
@@ -146,11 +150,26 @@ renderer.setAnimationLoop((time,xrFrame)=>{
 $('ar').onclick=enterAR;$('exit').onclick=()=>session?.end();$('mic').onclick=()=>toggleMic();
 $('ask').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;$('text').value='';hear(t)};
 $('stop').onclick=()=>{avatar.body.stop();interrupt()};
-const dlg=$('settings'),F=['name','style','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
-$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();loadVoices()};
+const dlg=$('settings'),F=['name','style','brain','localUrl','localModel','localKey','claudeKey','model','voiceProvider','googleKey','googleVoice','elevenKey','voiceModel','lang'];
+$('open').onclick=()=>{for(const k of F)$('f_'+k).value=cfg[k];$('f_subs').checked=cfg.subs;$('f_hair').checked=cfg.hair;$('f_room').checked=cfg.room;$('f_outline').checked=cfg.outline;showProvider();showBrain();$('localNote').textContent='';$('usage').textContent=`Questo mese, da questo browser: ${googleUsage().toLocaleString('it-IT')} caratteri su 1.000.000 gratuiti.`;dlg.showModal();loadVoices()};
 $('f_googleVoice').replaceChildren(...GOOGLE_VOICES.map(([n,d])=>new Option(`${n}, ${d}`,n)));
 function showProvider(){const v=$('f_voiceProvider').value;$('g_google').hidden=v!=='google';$('g_eleven').hidden=v!=='eleven'}
 $('f_voiceProvider').onchange=showProvider;
+function showBrain(){const l=$('f_brain').value==='local';$('g_local').hidden=!l;$('g_claude').hidden=l}
+$('f_brain').onchange=showBrain;$('origin').textContent=location.origin;
+// La prova chiede anche il permesso per la rete locale, che in realtà aumentata non si vedrebbe
+$('testLocal').onclick=async()=>{
+  const out=$('localNote'),c={localUrl:$('f_localUrl').value.trim(),localModel:$('f_localModel').value.trim(),localKey:$('f_localKey').value.trim()};
+  $('testLocal').disabled=true;out.textContent='Cerco il server…';
+  try{
+    const L=await localModels(c).catch(e=>{if(e.status)return [];throw e});$('localList').replaceChildren(...L.map(n=>new Option(n)));
+    if(!c.localModel){if(L.length===1)c.localModel=$('f_localModel').value=L[0];else{out.textContent=L.length?`Il server risponde. Scrivi uno di questi modelli: ${L.join(', ')}.`:'Il server risponde, ma non ha modelli. Scaricane uno sul PC.';return}}
+    out.textContent='Il server risponde. Aspetto il modello, la prima volta può volerci un minuto…';let t0=performance.now(),first=0;
+    await localChat(c,[{role:'user',content:'Rispondi solo con: ciao'}],{max:200,signal:AbortSignal.timeout(180000),onText:()=>first||=performance.now()-t0});
+    out.textContent=`Funziona. Prima parola dopo ${(first/1000).toLocaleString('it-IT',{maximumFractionDigits:1})} secondi. Premi Salva.`;
+  }catch(e){out.textContent=e.name==='TimeoutError'?'Il modello non ha risposto entro tre minuti. Forse è troppo grande per il PC.':e.message}
+  finally{$('testLocal').disabled=false}
+};
 let voices=[],voicesFor='',loading=0;
 async function loadVoices(){
   const key=$('f_elevenKey').value.trim(),sel=$('f_voiceId'),out=$('voiceNote'),my=++loading;
@@ -189,7 +208,7 @@ $('previewG').onclick=async()=>{
   catch(e){out.textContent='Non funziona: '+e.message}
 };
 dlg.addEventListener('close',()=>{prev?.pause();if(dlg.returnValue!=='salva')return;const oldKey=cfg.elevenKey;for(const k of F)cfg[k]=$('f_'+k).value.trim();if(cfg.elevenKey!==oldKey)cfg.voiceId='';cfg.name||='Clo';if(voicesFor===cfg.elevenKey&&$('f_voiceId').value)cfg.voiceId=$('f_voiceId').value;cfg.subs=$('f_subs').checked;cfg.hair=$('f_hair').checked;cfg.room=$('f_room').checked;cfg.outline=$('f_outline').checked;save();voice.brokenUntil=0;voice.bad.clear();ears.native=!!(globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition);apply();note('');pickVoice()});
-function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(cfg.claudeKey&&(cfg.voiceProvider==='device'||voice.remote))}
+function apply(){$('who').textContent=cfg.name;document.title=cfg.name+', androide in AR';if(avatar.hair)avatar.hair.visible=cfg.hair;$('setup').hidden=!!(hasBrain()&&(cfg.voiceProvider==='device'||voice.remote))}
 $('setup').onclick=()=>$('open').click();
 
 apply();setState('idle');syncMic();

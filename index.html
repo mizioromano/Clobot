@@ -63,11 +63,22 @@ a{color:#0a5f86}
   </div>
 </div>
 <dialog id="settings" aria-labelledby="st"><form method="dialog">
-  <h2 id="st">Impostazioni</h2><p>Le chiavi restano salvate solo in questo browser e vengono inviate soltanto a Claude e al servizio vocale che scegli.</p>
+  <h2 id="st">Impostazioni</h2><p>Le chiavi restano salvate solo in questo browser e vengono inviate soltanto ai servizi che scegli.</p>
   <h3>Mente</h3>
+  <label>Chi la fa pensare<select id="f_brain"><option value="claude">Claude, consigliato</option><option value="local">Modello locale, sul tuo PC</option></select></label>
+  <div id="g_claude">
   <label>Chiave API di Claude<input id="f_claudeKey" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
   <p>Si crea su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. Consuma credito API, separato dall'abbonamento Claude.</p>
   <label>Modello<select id="f_model"><option value="claude-haiku-5-5">Claude Haiku 5.5, il più economico</option><option value="claude-sonnet-5-6">Claude Sonnet 5.6, più capace</option><option value="claude-opus-5-6">Claude Opus 5.6, il più intelligente</option></select></label>
+  </div>
+  <div id="g_local">
+  <label>Indirizzo del server<input id="f_localUrl" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="http://192.168.1.20:11434"></label>
+  <label>Nome del modello<input id="f_localModel" list="localList" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="gemma4:12b"></label><datalist id="localList"></datalist>
+  <label>Chiave, solo se il server la chiede<input id="f_localKey" type="password" autocomplete="off"></label>
+  <button type="button" id="testLocal" style="margin-top:12px">Prova il modello</button><p id="localNote" role="status" style="margin-top:6px"></p>
+  <p>Va bene qualsiasi server compatibile con le API di OpenAI, sulla stessa rete Wi-Fi. La voce resta quella scelta qui sotto.</p>
+  <ol class="how"><li><b>Ollama</b>, su Windows: nelle variabili d'ambiente dell'utente aggiungi <code>OLLAMA_HOST</code> = <code>0.0.0.0</code>, <code>OLLAMA_ORIGINS</code> = <code id="origin"></code> e <code>OLLAMA_CONTEXT_LENGTH</code> = <code>16384</code>, poi riavvia Ollama.</li><li><b>LM Studio</b>: nelle impostazioni del server attiva <b>Serve on Local Network</b> e <b>Enable CORS</b>, e carica il modello con almeno 16000 token di contesto. La porta di solito è 1234.</li><li>Premi Prova il modello prima di entrare in realtà aumentata e accetta il permesso per la rete locale.</li><li>Se il browser blocca l'indirizzo http, installa Tailscale su PC e visore ed esegui sul PC <code>tailscale serve --bg 11434</code>. Dà un indirizzo https visibile solo ai tuoi dispositivi: usalo qui sopra. Non aprire porte sul router.</li></ol>
+  </div>
   <h3>Voce</h3>
   <label>Servizio<select id="f_voiceProvider"><option value="eleven">ElevenLabs, la più espressiva</option><option value="google">Google Chirp 3 HD</option><option value="device">Voce del dispositivo, gratis</option></select></label>
   <div id="g_google">

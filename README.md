@@ -10,7 +10,8 @@ Sito: https://mizioromano.github.io/Clobot/
 - `src/body.js`: movimenti liberi: traduce le pose descritte da Claude ([corpo ...]) in rotazioni delle ossa
 - `src/skirt.js`: parte bassa del tubino, simulata, con urti su gambe, mani e pavimento
 - `src/look.js`: luci, ombre, grana di pelle e tessuto
-- `src/brain.js`: conversazione con Claude (Haiku 5.5 di base, si cambia nelle impostazioni) e memoria
+- `src/brain.js`: conversazione con Claude (Haiku 5.5 di base, si cambia nelle impostazioni) o con un modello locale, carattere, limiti e memoria
+- `src/local.js`: collegamento a un server sulla rete di casa compatibile con le API di OpenAI (Ollama, LM Studio)
 - `src/voice.js`: voce Google Chirp 3 HD, ElevenLabs o del dispositivo, ascolto dal browser o da ElevenLabs Scribe
 - `src/room.js`: scansione della stanza, percorsi, occlusione dietro mobili e pareti
 - `src/main.js`: scena, realtà aumentata, interfaccia
