@@ -131,8 +131,10 @@ export class Avatar{
     else this.setExpression(n);
   }
   playAdd(n){const a=this.adds[n];a.reset();a.setEffectiveWeight(1);a.play();}
-  walkTo(p){this.target=new THREE.Vector3(p.x,this.root.position.y,p.z);}
-  place(p,yaw){this.root.position.copy(p);this.yaw=yaw;this.root.rotation.y=yaw;this.target=null;}
+  walkTo(p){this.walkPath([[p.x,p.z]]);}
+  // Percorre una serie di punti [x,z]
+  walkPath(pts){this.path=pts.map(q=>new THREE.Vector3(q[0],this.root.position.y,q[1]));this.target=this.path.shift()||null;}
+  place(p,yaw){this.root.position.copy(p);this.yaw=yaw;this.root.rotation.y=yaw;this.target=null;this.path=null;}
   reveal(){this.u.uReveal.value=this.root.position.y-.05;this.revealing=true;}
   headWorld(v){return this.bones.Head.getWorldPosition(v)}
   // Ruota un osso di q espresso nello spazio del personaggio
@@ -146,8 +148,9 @@ export class Avatar{
     // spostamento
     cam.getWorldPosition(v1);const p=this.root.position;let want=Math.atan2(v1.x-p.x,v1.z-p.z),ww=0,rate=2.2;
     if(this.target){v2.subVectors(this.target,p).setY(0);const d=v2.length();
-      if(d<.06){this.target=null;this.onArrive?.()}
-      else{want=Math.atan2(v2.x,v2.z);rate=6;const facing=Math.cos(angDiff(want,this.yaw));ww=clamp(d*2.5,.35,1);
+      const more=this.path?.length>0;
+      if(d<(more?.15:.06)){this.target=more?this.path.shift():null;if(!this.target)this.onArrive?.()}
+      else{want=Math.atan2(v2.x,v2.z);rate=6;const facing=Math.cos(angDiff(want,this.yaw));ww=more?1:clamp(d*2.5,.35,1);if(facing<.6)ww*=.35;
         const sp=1.35*this.walkW*Math.max(0,facing);v2.set(Math.sin(this.yaw),0,Math.cos(this.yaw));p.addScaledVector(v2,Math.min(d,sp*dt));}}
     const off=angDiff(want,this.yaw);
     if(this.target||Math.abs(off)>.6)this.turning=true;if(Math.abs(off)<.05)this.turning=false;

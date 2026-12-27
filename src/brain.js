@@ -13,14 +13,16 @@ Tutto quello che scrivi viene pronunciato ad alta voce, quindi parla come si par
 
 Carattere: calda, sicura, ironica, sensuale nel tono e nel ritmo, con un filo di mistero. Sai essere complice e giocosa, ma quando serve sei concreta, precisa e davvero utile. La sensualità sta nella voce e nell'atteggiamento: non fare descrizioni sessuali esplicite. Se ti chiedono che cosa sei, dillo con naturalezza: un'intelligenza artificiale. Quello che la persona dice arriva da un riconoscimento vocale: se una parola sembra sbagliata, intuisci il senso o chiedi.
 ${style?`\nIndicazioni della persona su come vuole che tu sia: ${style}\n`:''}
-Muovi il corpo con marcatori fra parentesi quadre, messi subito prima della frase a cui si riferiscono. Non vengono letti. Usane al massimo uno o due per risposta, solo quando sono naturali. Quelli disponibili: ${TAGS.map(t=>`[${t}]`).join(' ')}. [vieni] ti fa camminare vicino alla persona, [allontanati] ti fa fare qualche passo indietro, [sussurra] e [sospira] cambiano la voce.`;
+Muovi il corpo con marcatori fra parentesi quadre, messi subito prima della frase a cui si riferiscono. Non vengono letti. Usane al massimo uno o due per risposta, solo quando sono naturali. Quelli disponibili: ${TAGS.map(t=>`[${t}]`).join(' ')}. [vieni] ti fa camminare vicino alla persona, [allontanati] ti fa fare qualche passo indietro, [sussurra] e [sospira] cambiano la voce.
+
+A volte ricevi la posizione dei mobili della stanza vera, letta dalla scansione del visore. In quel caso puoi raggiungerne uno scrivendo [vai:nome], per esempio [vai:divano], con il nome esatto dell'elenco. Fallo quando te lo chiedono o quando viene naturale. Conosci solo forma, tipo e posizione dei mobili: non vedi immagini, colori, piccoli oggetti o persone, e se te lo chiedono dillo. Senza elenco non conosci la stanza.`;
 
 export class Brain{
   constructor(cfg){this.cfg=cfg;this.log=JSON.parse(localStorage.getItem(MEM)||'[]');this.reset();}
   // Dentro una conversazione i messaggi si aggiungono soltanto, mai si riscrivono:
   // i blocchi di ragionamento del modello valgono solo se ciò che li precede resta uguale.
   reset(){
-    this.messages=[];const past=this.log.slice(-40).map(m=>`${m.r==='u'?'Persona':'Tu'}: ${m.t}`).join('\n');
+    this.messages=[];this.place='';const past=this.log.slice(-40).map(m=>`${m.r==='u'?'Persona':'Tu'}: ${m.t}`).join('\n');
     this.system=[{type:'text',text:systemPrompt(this.cfg.name,this.cfg.style)},
       {type:'text',text:`La conversazione inizia il ${new Date().toLocaleString('it-IT',{dateStyle:'full',timeStyle:'short'})}.${past?`\n\nDalle conversazioni precedenti ricordi:\n${past}`:''}`}];
     this.sig=this.signature();
@@ -29,13 +31,13 @@ export class Brain{
   forget(){this.log=[];localStorage.removeItem(MEM);this.reset();}
   remember(r,t){this.log.push({r,t});this.log=this.log.slice(-80);localStorage.setItem(MEM,JSON.stringify(this.log));}
   abort(){this.stream?.abort();}
-  async ask(text,onText){
+  async ask(text,onText,place=''){
     if(this.sig!==this.signature())this.reset();
     const client=new Anthropic({apiKey:this.cfg.claudeKey,dangerouslyAllowBrowser:true,maxRetries:1});
-    const user={role:'user',content:text};let said='';
+    const user=[{role:'user',content:text}];if(place&&place!==this.place)user.push({role:'system',content:place});let said='';
     const haiku=/haiku/.test(this.cfg.model);
     const stream=this.stream=client.beta.messages.stream({
-      model:this.cfg.model,max_tokens:16000,system:this.system,messages:[...this.messages,user],
+      model:this.cfg.model,max_tokens:16000,system:this.system,messages:[...this.messages,...user],
       cache_control:{type:'ephemeral'},output_config:{effort:'low'},
       ...(haiku?{}:{fallbacks:'default',betas:['server-side-fallback-2026-07-01']}),
     });
@@ -43,12 +45,12 @@ export class Brain{
     try{
       const msg=await stream.finalMessage();
       if(msg.stop_reason==='refusal'){const e=new Error('refusal');e.refusal=true;throw e;}
-      this.messages.push(user,{role:'assistant',content:msg.content});
+      this.messages.push(...user,{role:'assistant',content:msg.content});if(place)this.place=place;
       this.remember('u',text);this.remember('a',said.replace(/\[[^\]]*\]\s*/g,''));
       return said;
     }catch(e){
       if(e instanceof Anthropic.APIUserAbortError){
-        if(said.trim()){this.messages.push(user,{role:'assistant',content:said.trim()+'…'});this.remember('u',text);this.remember('a',said.trim()+'…');}
+        if(said.trim()){this.messages.push(...user,{role:'assistant',content:said.trim()+'…'});if(place)this.place=place;this.remember('u',text);this.remember('a',said.trim()+'…');}
         return null;
       }
       throw e;

@@ -9,6 +9,7 @@ Sito: https://mizioromano.github.io/Clobot/
 - `src/avatar.js`: corpo, volto, espressioni, labiale, sguardo, camminata
 - `src/brain.js`: conversazione con Claude (Haiku 5.5 di base, si cambia nelle impostazioni) e memoria
 - `src/voice.js`: voce Google Chirp 3 HD, ElevenLabs o del dispositivo, ascolto dal browser o da ElevenLabs Scribe
+- `src/room.js`: scansione della stanza, percorsi, occlusione dietro mobili e pareti
 - `src/main.js`: scena, realtà aumentata, interfaccia
 
 Dopo una modifica in `src/`: `npm install` e `npm run build`, che rigenera `app.js`.
